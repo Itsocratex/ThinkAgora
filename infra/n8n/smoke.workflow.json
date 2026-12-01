@@ -1,0 +1,38 @@
+{
+  "id": "ThinkAgoraSmoke1",
+  "name": "ThinkAgora smoke test",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "thinkagora-ping",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "dfa20faa-2451-4ec6-90ad-524aef907771",
+      "name": "Ping",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "14854fa5-950d-4359-ad00-ab28e238b672"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { service: 'n8n', probe: $input.first().json.query.probe } }];"
+      },
+      "id": "8ffdc47f-e3db-483c-a55f-34cc6214a591",
+      "name": "Confirmar ejecucion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    }
+  ],
+  "connections": {
+    "Ping": {
+      "main": [[{ "node": "Confirmar ejecucion", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

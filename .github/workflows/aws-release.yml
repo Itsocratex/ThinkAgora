@@ -1,0 +1,117 @@
+name: ThinkAgora AWS smoke release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: thinkagora-${{ github.event_name == 'pull_request' && github.ref || 'aws-release' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Validate demo and Terraform
+        run: |
+          node --check apps/backend/server.mjs
+          node --check apps/backend/aws-smoke.mjs
+          docker compose -f compose.smoke.yml config --quiet
+          terraform -chdir=infra/aws fmt -check
+          terraform -chdir=infra/aws init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/aws validate
+
+  release:
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      vars.AWS_REGION != '' && vars.AWS_PUBLISHER_ROLE != '' &&
+      vars.AWS_QA_DEPLOY_ROLE != '' && vars.AWS_PROD_DEPLOY_ROLE != ''
+    needs: validate
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.publish.outputs.images }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deployment policies
+        run: |
+          api_headers=(-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2026-03-10')
+          for environment in qa prod; do
+            endpoint="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/$environment"
+            curl --fail --silent --show-error --retry 2 "${api_headers[@]}" "$endpoint" |
+              jq -e --arg env "$environment" '
+                .deployment_branch_policy.custom_branch_policies == true and
+                  ($env != "prod" or any(.protection_rules[]?; .type == "required_reviewers" and (.reviewers | length) > 0))
+              ' >/dev/null || {
+                echo "Configura la política de ramas de $environment y un revisor obligatorio en prod." >&2
+                exit 1
+              }
+            curl --fail --silent --show-error --retry 2 "${api_headers[@]}" "$endpoint/deployment-branch-policies" |
+              jq -e '.total_count == 1 and .branch_policies[0].name == "main" and (.branch_policies[0].type // "branch") == "branch"' >/dev/null || {
+                echo "El entorno $environment debe permitir únicamente la rama main." >&2
+                exit 1
+              }
+          done
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_PUBLISHER_ROLE }}
+      - name: Build once and publish exact image digests
+        id: publish
+        run: bash scripts/publish-aws-release.sh
+
+  qa:
+    needs: release
+    runs-on: ubuntu-latest
+    environment:
+      name: qa
+      url: https://qa.thinkagora.mateoyunga.dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_QA_DEPLOY_ROLE }}
+      - name: Deploy and verify QA
+        env:
+          RELEASE_IMAGES: ${{ needs.release.outputs.images }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: bash scripts/deploy-aws-release.sh qa
+
+  prod:
+    needs: [release, qa]
+    runs-on: ubuntu-latest
+    environment:
+      name: prod
+      url: https://prod.thinkagora.mateoyunga.dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_PROD_DEPLOY_ROLE }}
+      - name: Promote and verify PROD
+        env:
+          RELEASE_IMAGES: ${{ needs.release.outputs.images }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: bash scripts/deploy-aws-release.sh prod
