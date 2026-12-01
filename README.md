@@ -4,8 +4,8 @@ GitHub Actions construye las imágenes del piloto, las publica en Amazon ECR y d
 
 | Entorno | URL | Acceso |
 | --- | --- | --- |
-| QA | [qa.thinkagora.mateoyunga.dev](https://qa.thinkagora.mateoyunga.dev) | Cloudflare Access para el equipo y token de servicio para Actions |
-| PROD | [prod.thinkagora.mateoyunga.dev](https://prod.thinkagora.mateoyunga.dev) | HTTPS, con Access opcional |
+| QA | [qa-thinkagora.mateoyunga.dev](https://qa-thinkagora.mateoyunga.dev) | Cloudflare Access para el equipo y token de servicio para Actions |
+| PROD | [prod-thinkagora.mateoyunga.dev](https://prod-thinkagora.mateoyunga.dev) | HTTPS, con Access opcional |
 
 ## Prueba local
 
@@ -46,7 +46,7 @@ Si AWS ya está configurado, actualiza `github_oidc_subject` con el nombre e ID 
 1. Crea dos túneles administrados, uno para cada entorno. En cada túnel configura el hostname de la tabla con el destino `http://127.0.0.1:8080`. `cloudflared` correrá junto al frontend dentro de la misma tarea ECS.
 2. Crea un secreto **de texto plano** en AWS Secrets Manager para el token de cada túnel, en la misma región del stack y con la clave administrada por AWS para Secrets Manager. Guarda los dos ARN completos. Las credenciales se inyectan en ECS desde Secrets Manager.
 3. Configura una aplicación de Cloudflare Access para QA con acceso para el equipo y una política **Service Auth** para GitHub Actions. Guarda `CF_ACCESS_CLIENT_ID` y `CF_ACCESS_CLIENT_SECRET` como secretos del entorno `qa` de GitHub. Si proteges PROD con Access, configura un token y sus secretos también en `prod`.
-4. Verifica que los dos hostnames tengan cobertura HTTPS. Si `mateoyunga.dev` usa DNS completo en Cloudflare, Universal SSL solo cubre el dominio raíz y sus subdominios de primer nivel. Los dos nombres de la tabla requieren cobertura adicional. [Cobertura de Universal SSL](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)
+4. Verifica que los dos hostnames tengan cobertura HTTPS. Ambos son subdominios de primer nivel y quedan cubiertos por el certificado Universal SSL `*.mateoyunga.dev` cuando los registros están en modo Proxied. [Cobertura de Universal SSL](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)
 
 ## 3. Aprovisionar AWS
 

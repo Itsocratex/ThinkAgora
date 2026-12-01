@@ -61,8 +61,8 @@ locals {
   azs      = slice(data.aws_availability_zones.available.names, 0, 2)
   services = { for k, v in local.environments : k => "thinkagora-${k}" }
   hostnames = {
-    qa   = "qa.thinkagora.mateoyunga.dev"
-    prod = "prod.thinkagora.mateoyunga.dev"
+    qa   = "qa-thinkagora.mateoyunga.dev"
+    prod = "prod-thinkagora.mateoyunga.dev"
   }
   github_provider_arn = var.github_oidc_provider_arn == null ? aws_iam_openid_connect_provider.github[0].arn : var.github_oidc_provider_arn
   github_repo_subject = trimsuffix(var.github_oidc_subject, ":ref:refs/heads/main")

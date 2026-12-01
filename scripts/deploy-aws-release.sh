@@ -11,7 +11,7 @@ esac
 : "${AWS_REGION:?Falta la región de AWS}"
 
 service="thinkagora-$environment"
-url="https://$environment.thinkagora.mateoyunga.dev/api/integration"
+url="https://${environment}-thinkagora.mateoyunga.dev/api/integration"
 access_id=${CF_ACCESS_CLIENT_ID:-}
 access_secret=${CF_ACCESS_CLIENT_SECRET:-}
 headers=()

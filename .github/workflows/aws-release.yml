@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: qa
-      url: https://qa.thinkagora.mateoyunga.dev
+      url: https://qa-thinkagora.mateoyunga.dev
     permissions:
       contents: read
       id-token: write
@@ -99,7 +99,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: prod
-      url: https://prod.thinkagora.mateoyunga.dev
+      url: https://prod-thinkagora.mateoyunga.dev
     permissions:
       contents: read
       id-token: write
