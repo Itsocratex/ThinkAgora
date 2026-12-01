@@ -1,8 +1,6 @@
 name: ThinkAgora AWS smoke release
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -15,29 +13,8 @@ env:
   AWS_STATE_BUCKET: ${{ vars.AWS_STATE_BUCKET }}
 
 jobs:
-  validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_wrapper: false
-      - name: Validate demo and Terraform
-        run: |
-          bash -n scripts/aws-environment.sh
-          bash -n scripts/deploy-aws-release.sh
-          bash -n scripts/publish-aws-release.sh
-          node --check apps/backend/server.mjs
-          node --check apps/backend/aws-smoke.mjs
-          docker compose -f compose.smoke.yml config --quiet
-          terraform -chdir=infra/aws fmt -check
-          terraform -chdir=infra/aws init -backend=false -input=false -lockfile=readonly
-          terraform -chdir=infra/aws validate
-
   release:
-    if: >-
-      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
-    needs: validate
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       images: ${{ steps.publish.outputs.images }}

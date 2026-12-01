@@ -1,0 +1,42 @@
+name: ThinkAgora PR checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-checks:
+    name: Validate PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Validate code and Terraform
+        run: |
+          bash -n scripts/aws-environment.sh
+          bash -n scripts/deploy-aws-release.sh
+          bash -n scripts/publish-aws-release.sh
+          node --check apps/backend/server.mjs
+          node --check apps/backend/aws-smoke.mjs
+          docker compose -f compose.smoke.yml config --quiet
+          terraform -chdir=infra/aws fmt -check
+          terraform -chdir=infra/aws init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=infra/aws validate
+      - name: Build and test the local stack
+        run: |
+          docker compose -f compose.smoke.yml up --build -d --wait --wait-timeout 180
+          curl --fail --silent --show-error --retry 5 --retry-connrefused --max-time 10 \
+            http://127.0.0.1:8080/api/n8n-ping |
+            jq -e '.status == "ok" and .upstream == "n8n" and (.probe | type == "string" and length > 0)'
+      - name: Show container logs
+        if: failure()
+        run: docker compose -f compose.smoke.yml logs --no-color
+      - name: Remove test containers
+        if: always()
+        run: docker compose -f compose.smoke.yml down --volumes

@@ -23,6 +23,8 @@ Esta prueba local recorre frontend, backend y n8n. En AWS, `/api/integration` ta
 
 El flujo usa un repositorio público para las reglas de aprobación de GitHub Environments. Ve a **Settings → Environments** y crea `qa` y `prod`. En ambos, usa **Selected branches and tags** y añade una regla de tipo **Branch** para `main`. En `prod`, añade al responsable como **Required reviewer**. Activa **Prevent self-review** si el autor de la entrega debe esperar a otra persona. El workflow comprueba que ambos entornos permitan únicamente `main` y que `prod` tenga un revisor obligatorio.
 
+En **Settings → Rules → Rulesets**, crea un ruleset activo para `main`. Exige un pull request y que pase el check **Validate PR** de GitHub Actions antes de fusionarlo. El workflow de PR compila y prueba los contenedores en el runner y valida Terraform.
+
 ### Al transferir el repositorio
 
 Actualiza `origin` a la nueva URL y comprueba que GitHub Actions esté habilitado. Verifica que `qa` y `prod` sigan limitados a `main` y designa en `prod` un revisor con acceso en la cuenta de destino. Revisa desde la cuenta de destino los secretos y las variables de Actions asociados al repositorio. [Transferencia de repositorios](https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository)
@@ -85,7 +87,7 @@ El plan compartido crea ECR, OIDC y los roles. QA y PROD se aprovisionan bajo de
 ## 4. Ejecutar y limpiar el piloto
 
 1. En **Settings → Secrets and variables → Actions → Variables**, registra las siete **Repository variables** de `release_settings`. `PROD_REVIEW_MINUTES` es opcional y vale 60 por defecto. Los secretos de Cloudflare siguen en el entorno `qa`.
-2. Ejecuta **ThinkAgora AWS smoke release → Run workflow** en `main`. Los pushes y PR ejecutan la validación de código. El lanzamiento manual publica las imágenes, aprovisiona QA y comprueba `s3`, `n8n` y `pgvector`. QA vence tras 24 horas si nadie lo promueve.
+2. Al fusionar un PR a `main`, **ThinkAgora AWS smoke release** publica las imágenes, aprovisiona QA y comprueba `s3`, `n8n` y `pgvector`. Para repetir una prueba, usa **Run workflow** en `main`. QA vence tras 24 horas si nadie lo promueve. Si QA ya está reservado por otra entrega, espera su limpieza antes de repetir el despliegue.
 3. Después de revisar QA, pulsa **Review deployments → prod → Approve and deploy**. Al crear el servicio PROD con los mismos digests, GitHub solicita la eliminación de QA. Tras pasar la prueba de PROD empieza su ventana de revisión.
 4. El workflow **ThinkAgora AWS cleanup** revisa los vencimientos cada 10 minutos. La limpieza comienza en el siguiente turno disponible de GitHub Actions. También se puede ejecutar a mano. Con `owner` se limpia esa entrega aunque todavía no haya vencido. El identificador aparece en la salida del paso **Create and start QA** o **Create and start PROD**. Una ejecución antigua solo puede limpiar su propia entrega.
 
