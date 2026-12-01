@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+operation=${1:?Indica start, ready o cleanup}
+environment=${2:?Indica qa o prod}
+case $environment in
+  qa|prod) ;;
+  *) exit 2 ;;
+esac
+: "${AWS_REGION:?Falta AWS_REGION}"
+: "${AWS_STATE_BUCKET:?Falta AWS_STATE_BUCKET}"
+
+directory=$(cd "$(dirname -- "${BASH_SOURCE[0]}")/../infra/aws" && pwd)
+export TF_VAR_region=$AWS_REGION TF_VAR_stack=$environment TF_VAR_state_bucket=$AWS_STATE_BUCKET
+prefix="thinkagora/ephemeral/$environment"
+key="$prefix/lease.json"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+read_lease() {
+  count=$(aws s3api list-objects-v2 --bucket "$AWS_STATE_BUCKET" --prefix "$key" --query KeyCount --output text) || return 2
+  [[ $count == 1 ]] || return 1
+  etag=$(aws s3api get-object --bucket "$AWS_STATE_BUCKET" --key "$key" "$scratch/lease.json" --query ETag --output text) || return 2
+  jq -e --arg env "$environment" '
+    .environment == $env and (.owner | test("^[0-9]+-[0-9]+$")) and
+    (.expires_at | type == "number") and (.images | type == "object")
+  ' "$scratch/lease.json" >/dev/null
+}
+
+init() {
+  terraform -chdir="$directory" init -reconfigure -input=false -lockfile=readonly \
+    -backend-config="bucket=$AWS_STATE_BUCKET" -backend-config="region=$AWS_REGION" \
+    -backend-config="key=$prefix/terraform.tfstate" -backend-config="workspace_key_prefix=$prefix/workspaces" \
+    -backend-config=use_lockfile=true
+}
+
+apply_plan() {
+  terraform -chdir="$directory" plan "$@" -input=false -lock-timeout=120s -out="$scratch/environment.tfplan"
+  terraform -chdir="$directory" apply -input=false -lock-timeout=120s "$scratch/environment.tfplan"
+}
+
+case $operation in
+  start)
+    : "${RELEASE_IMAGES:?Faltan los digests}"
+    owner="${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+    if [[ $environment == prod ]]; then
+      : "${QA_OWNER:?Falta la entrega validada en QA}"
+      aws s3api get-object --bucket "$AWS_STATE_BUCKET" --key thinkagora/ephemeral/qa/lease.json "$scratch/qa.json" >/dev/null
+      jq -e --arg owner "$QA_OWNER" --arg sha "$GITHUB_SHA" --argjson images "$RELEASE_IMAGES" --argjson now "$(date +%s)" '
+        .owner == $owner and .sha == $sha and .images == $images and .phase == "ready" and .expires_at > $now
+      ' "$scratch/qa.json" >/dev/null
+    fi
+    jq -n --arg env "$environment" --arg owner "$owner" --arg sha "$GITHUB_SHA" \
+      --argjson images "$RELEASE_IMAGES" --argjson expires "$(( $(date +%s) + 3600 ))" \
+      '{environment:$env,owner:$owner,sha:$sha,images:$images,expires_at:$expires,phase:"starting"}' > "$scratch/new.json"
+    if ! aws s3api put-object --bucket "$AWS_STATE_BUCKET" --key "$key" --body "$scratch/new.json" --if-none-match '*' >/dev/null; then
+      printf 'No se pudo reservar %s. Si ya existe otra entrega, completa su revisión o ejecuta su limpieza.\n' "$environment" >&2
+      exit 1
+    fi
+    printf 'Entrega de %s: %s\n' "$environment" "$owner"
+    export TF_VAR_release_images=$RELEASE_IMAGES
+    init
+    apply_plan
+    printf 'owner=%s\n' "$owner" >> "${GITHUB_OUTPUT:?}"
+    ;;
+  ready)
+    owner="${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+    minutes=${3:?Falta la ventana}
+    [[ $minutes =~ ^[1-9][0-9]{0,3}$ ]]
+    read_lease
+    jq -e --arg owner "$owner" '.owner == $owner' "$scratch/lease.json" >/dev/null
+    jq --argjson expires "$(( $(date +%s) + minutes * 60 ))" \
+      '.phase="ready" | .expires_at=$expires' "$scratch/lease.json" > "$scratch/new.json"
+    aws s3api put-object --bucket "$AWS_STATE_BUCKET" --key "$key" --body "$scratch/new.json" --if-match "$etag" >/dev/null
+    ;;
+  cleanup)
+    requested_owner=${3:-}
+    if read_lease; then
+      :
+    else
+      # La ausencia de la reserva es el caso normal entre entregas. Los errores se propagan.
+      status=$?
+      [[ ${count:-} == 0 ]] && exit 0
+      exit "$status"
+    fi
+    actual_owner=$(jq -r '.owner' "$scratch/lease.json")
+    if [[ -n $requested_owner ]]; then
+      [[ $actual_owner == "$requested_owner" ]] || exit 0
+    elif (( $(jq -r '.expires_at' "$scratch/lease.json") > $(date +%s) )); then
+      exit 0
+    fi
+    export TF_VAR_release_images
+    TF_VAR_release_images=$(jq -c '.images' "$scratch/lease.json")
+    init
+    state=$(terraform -chdir="$directory" state pull)
+    if [[ -n $state ]] && jq -e 'any(.resources[]; .type == "aws_s3_bucket" and .name == "files")' <<< "$state" >/dev/null; then
+      account=$(aws sts get-caller-identity --query Account --output text)
+      bucket="thinkagora-$environment-files-$account-$AWS_REGION"
+      # Solo se eliminan objetos de prueba. Terraform rechaza un bucket con otros datos.
+      aws s3 rm "s3://$bucket/smoke/" --recursive --only-show-errors
+    fi
+    apply_plan -destroy
+    aws s3api delete-object --bucket "$AWS_STATE_BUCKET" --key "$key" --if-match "$etag" >/dev/null
+    ;;
+  *) exit 2 ;;
+esac

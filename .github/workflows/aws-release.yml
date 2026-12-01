@@ -10,9 +10,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: thinkagora-${{ github.event_name == 'pull_request' && github.ref || 'aws-release' }}
-  cancel-in-progress: false
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  AWS_STATE_BUCKET: ${{ vars.AWS_STATE_BUCKET }}
 
 jobs:
   validate:
@@ -20,8 +20,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
       - name: Validate demo and Terraform
         run: |
+          bash -n scripts/aws-environment.sh
+          bash -n scripts/deploy-aws-release.sh
+          bash -n scripts/publish-aws-release.sh
           node --check apps/backend/server.mjs
           node --check apps/backend/aws-smoke.mjs
           docker compose -f compose.smoke.yml config --quiet
@@ -31,9 +36,7 @@ jobs:
 
   release:
     if: >-
-      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
-      vars.AWS_REGION != '' && vars.AWS_PUBLISHER_ROLE != '' &&
-      vars.AWS_QA_DEPLOY_ROLE != '' && vars.AWS_PROD_DEPLOY_ROLE != ''
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     needs: validate
     runs-on: ubuntu-latest
     outputs:
@@ -41,10 +44,27 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    env:
-      AWS_REGION: ${{ vars.AWS_REGION }}
+    concurrency:
+      group: thinkagora-publish-${{ github.sha }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+      - name: Check AWS settings
+        env:
+          AWS_PUBLISHER_ROLE: ${{ vars.AWS_PUBLISHER_ROLE }}
+          AWS_QA_DEPLOY_ROLE: ${{ vars.AWS_QA_DEPLOY_ROLE }}
+          AWS_PROD_DEPLOY_ROLE: ${{ vars.AWS_PROD_DEPLOY_ROLE }}
+          AWS_QA_CLEANUP_ROLE: ${{ vars.AWS_QA_CLEANUP_ROLE }}
+          AWS_PROD_CLEANUP_ROLE: ${{ vars.AWS_PROD_CLEANUP_ROLE }}
+          REVIEW_MINUTES: ${{ vars.PROD_REVIEW_MINUTES || '60' }}
+        run: |
+          for name in AWS_REGION AWS_STATE_BUCKET AWS_PUBLISHER_ROLE AWS_QA_DEPLOY_ROLE AWS_PROD_DEPLOY_ROLE AWS_QA_CLEANUP_ROLE AWS_PROD_CLEANUP_ROLE; do
+            if [[ -z ${!name} ]]; then echo "::error::Falta la variable $name."; exit 1; fi
+          done
+          if [[ ! $REVIEW_MINUTES =~ ^[1-9][0-9]{0,3}$ ]]; then
+            echo '::error::PROD_REVIEW_MINUTES debe ser un número entero positivo de hasta cuatro dígitos.'
+            exit 1
+          fi
       - name: Check deployment policies
         run: |
           api_headers=(-H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2026-03-10')
@@ -75,6 +95,12 @@ jobs:
   qa:
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 55
+    concurrency:
+      group: thinkagora-qa
+      cancel-in-progress: false
+    outputs:
+      owner: ${{ steps.start.outputs.owner }}
     environment:
       name: qa
       url: https://qa-thinkagora.mateoyunga.dev
@@ -83,35 +109,79 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@v5
         with:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_QA_DEPLOY_ROLE }}
-      - name: Deploy and verify QA
+      - name: Create and start QA
+        id: start
         env:
           RELEASE_IMAGES: ${{ needs.release.outputs.images }}
+        run: bash scripts/aws-environment.sh start qa
+      - name: Verify QA
+        env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: bash scripts/deploy-aws-release.sh qa
+      - name: Start QA review window
+        run: bash scripts/aws-environment.sh ready qa 1440
+      - name: Clean up failed QA
+        if: failure() && steps.start.outcome != 'skipped'
+        run: bash scripts/aws-environment.sh cleanup qa "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
   prod:
     needs: [release, qa]
     runs-on: ubuntu-latest
+    timeout-minutes: 55
+    concurrency:
+      group: thinkagora-prod
+      cancel-in-progress: false
     environment:
       name: prod
       url: https://prod-thinkagora.mateoyunga.dev
     permissions:
       contents: read
       id-token: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@v5
         with:
           aws-region: ${{ vars.AWS_REGION }}
           role-to-assume: ${{ vars.AWS_PROD_DEPLOY_ROLE }}
-      - name: Promote and verify PROD
+      - name: Create and start PROD
+        id: start
         env:
           RELEASE_IMAGES: ${{ needs.release.outputs.images }}
+          QA_OWNER: ${{ needs.qa.outputs.owner }}
+        run: bash scripts/aws-environment.sh start prod
+      - name: Request QA cleanup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_OWNER: ${{ needs.qa.outputs.owner }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh workflow run aws-cleanup.yml --ref main -f target=qa -f owner="$QA_OWNER"; then exit 0; fi
+            sleep 3
+          done
+          echo "::warning::QA sigue sujeto a su plazo de limpieza de 24 horas."
+          exit 1
+      - name: Verify PROD
+        env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: bash scripts/deploy-aws-release.sh prod
+      - name: Start PROD review window
+        env:
+          REVIEW_MINUTES: ${{ vars.PROD_REVIEW_MINUTES || '60' }}
+        run: bash scripts/aws-environment.sh ready prod "$REVIEW_MINUTES"
+      - name: Clean up failed PROD
+        if: failure() && steps.start.outcome != 'skipped'
+        run: bash scripts/aws-environment.sh cleanup prod "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

@@ -1,0 +1,54 @@
+name: ThinkAgora AWS cleanup
+
+on:
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Entorno a revisar
+        type: choice
+        required: true
+        default: both
+        options:
+          - both
+          - qa
+          - prod
+      owner:
+        description: ID de la entrega para limpiar antes de que expire
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main' && vars.AWS_REGION != '' && vars.AWS_STATE_BUCKET != '' && vars.AWS_QA_CLEANUP_ROLE != '' && vars.AWS_PROD_CLEANUP_ROLE != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.target == 'qa' && '["qa"]' || inputs.target == 'prod' && '["prod"]' || '["qa","prod"]') }}
+    concurrency:
+      group: thinkagora-${{ matrix.target }}
+      cancel-in-progress: false
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_STATE_BUCKET: ${{ vars.AWS_STATE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ matrix.target == 'qa' && vars.AWS_QA_CLEANUP_ROLE || vars.AWS_PROD_CLEANUP_ROLE }}
+      - name: Clean up eligible environment
+        env:
+          TARGET: ${{ matrix.target }}
+          OWNER: ${{ inputs.owner }}
+        run: bash scripts/aws-environment.sh cleanup "$TARGET" "$OWNER"

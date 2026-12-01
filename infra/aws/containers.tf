@@ -10,56 +10,59 @@ resource "aws_cloudwatch_log_group" "app" {
 }
 
 resource "aws_iam_role" "task" {
-  for_each           = local.environments
+  for_each           = local.shared_envs
   name               = "${local.services[each.key]}-task"
   assume_role_policy = local.ecs_trust
 }
 
 resource "aws_iam_role_policy" "task" {
-  for_each = local.environments
+  for_each = local.shared_envs
   role     = aws_iam_role.task[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"]
-      Resource = "${aws_s3_bucket.files[each.key].arn}/smoke/*"
+      Resource = "arn:aws:s3:::${local.files[each.key]}/smoke/*"
     }]
   })
 }
 
 resource "aws_iam_role" "execution" {
-  for_each           = local.environments
+  for_each           = local.shared_envs
   name               = "${local.services[each.key]}-execution"
   assume_role_policy = local.ecs_trust
 }
 
 resource "aws_iam_role_policy_attachment" "execution" {
-  for_each   = local.environments
+  for_each   = local.shared_envs
   role       = aws_iam_role.execution[each.key].name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
 resource "aws_iam_role_policy" "db_credentials" {
-  for_each = local.environments
+  for_each = local.shared_envs
   role     = aws_iam_role.execution[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow", Action = "secretsmanager:GetSecretValue"
-      Resource = aws_db_instance.app[each.key].master_user_secret[0].secret_arn
+      Resource = "arn:aws:secretsmanager:${var.region}:${local.account}:secret:rds!*"
+      Condition = { StringEquals = {
+        "aws:ResourceTag/aws:rds:primaryDBInstanceArn" = "arn:aws:rds:${var.region}:${local.account}:db:${local.services[each.key]}"
+      } }
     }]
   })
 }
 
 resource "aws_iam_role_policy" "tunnel_token" {
-  for_each = local.environments
+  for_each = local.shared_envs
   role     = aws_iam_role.execution[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
       Action   = "ssm:GetParameters"
-      Resource = var.cloudflare_tunnel_parameter_arns[each.key]
+      Resource = local.tunnel_parameters[each.key]
     }]
   })
 }
@@ -71,13 +74,13 @@ resource "aws_ecs_task_definition" "app" {
   requires_compatibilities = ["FARGATE"]
   cpu                      = 1024
   memory                   = 2048
-  execution_role_arn       = aws_iam_role.execution[each.key].arn
-  task_role_arn            = aws_iam_role.task[each.key].arn
+  execution_role_arn       = "${local.iam}/${local.services[each.key]}-execution"
+  task_role_arn            = "${local.iam}/${local.services[each.key]}-task"
 
   container_definitions = jsonencode([
     for component in setunion(local.components, toset(["cloudflared"])) : merge({
       name      = component
-      image     = component == "cloudflared" ? "cloudflare/cloudflared:2026.11.2" : "${aws_ecr_repository.app[component].repository_url}:bootstrap"
+      image     = component == "cloudflared" ? "cloudflare/cloudflared:2026.11.2" : var.release_images[component]
       essential = true
       logConfiguration = {
         logDriver = "awslogs"
@@ -111,9 +114,18 @@ resource "aws_ecs_task_definition" "app" {
       }
       } : null, component == "cloudflared" ? {
       command = ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"]
-      secrets = [{ name = "TUNNEL_TOKEN", valueFrom = var.cloudflare_tunnel_parameter_arns[each.key] }]
+      secrets = [{ name = "TUNNEL_TOKEN", valueFrom = local.tunnel_parameters[each.key] }]
     } : null)
   ])
+
+  lifecycle {
+    precondition {
+      condition = toset(keys(var.release_images)) == local.components && alltrue([
+        for name, image in var.release_images : startswith(image, "${local.registry}/thinkagora/${name}@sha256:") && can(regex("@sha256:[0-9a-f]{64}$", image))
+      ])
+      error_message = "Usa los digests de frontend, backend y n8n del ECR de ThinkAgora."
+    }
+  }
 }
 
 resource "aws_ecs_service" "app" {
@@ -123,8 +135,7 @@ resource "aws_ecs_service" "app" {
   task_definition = aws_ecs_task_definition.app[each.key].arn
   launch_type     = "FARGATE"
 
-  # El pipeline instala primero los digests y levanta una tarea al verificar.
-  desired_count = 0
+  desired_count = 1
 
   network_configuration {
     subnets          = [for k, s in local.subnets : aws_subnet.public[k].id if s.env == each.key]
@@ -137,7 +148,5 @@ resource "aws_ecs_service" "app" {
     rollback = true
   }
 
-  lifecycle { ignore_changes = [desired_count, task_definition] }
-
-  depends_on = [aws_iam_role_policy_attachment.execution, aws_iam_role_policy.db_credentials, aws_iam_role_policy.tunnel_token, aws_iam_role_policy.task]
+  depends_on = [aws_vpc_security_group_egress_rule.aws_https, aws_vpc_security_group_egress_rule.cloudflare_tunnel, aws_vpc_security_group_ingress_rule.db_from_task, aws_vpc_security_group_egress_rule.task_to_db, aws_route_table_association.public]
 }

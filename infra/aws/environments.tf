@@ -100,7 +100,7 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_task" {
 
 resource "aws_s3_bucket" "files" {
   for_each = local.environments
-  bucket   = "thinkagora-${each.key}-files-${data.aws_caller_identity.current.account_id}-${var.region}"
+  bucket   = local.files[each.key]
 }
 
 resource "aws_s3_bucket_public_access_block" "files" {
@@ -146,7 +146,7 @@ resource "aws_db_instance" "app" {
   db_subnet_group_name        = aws_db_subnet_group.app[each.key].name
   vpc_security_group_ids      = [aws_security_group.database[each.key].id]
   publicly_accessible         = false
-  backup_retention_period     = each.key == "prod" ? 7 : 1
-  skip_final_snapshot         = each.key == "qa"
-  final_snapshot_identifier   = each.key == "prod" ? "thinkagora-prod-final" : null
+  backup_retention_period     = 0
+  skip_final_snapshot         = true
+  delete_automated_backups    = true
 }
