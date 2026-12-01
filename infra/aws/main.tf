@@ -31,12 +31,12 @@ variable "github_oidc_provider_arn" {
   description = "ARN del proveedor OIDC de GitHub si ya existe en la cuenta."
 }
 
-variable "cloudflare_tunnel_secret_arns" {
+variable "cloudflare_tunnel_parameter_arns" {
   type = object({
     qa   = string
     prod = string
   })
-  description = "ARNs de Secrets Manager con el token de cada túnel como texto plano."
+  description = "ARNs de los parámetros SecureString con los tokens de los túneles."
 }
 
 provider "aws" {

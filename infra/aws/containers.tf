@@ -45,11 +45,21 @@ resource "aws_iam_role_policy" "db_credentials" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow", Action = "secretsmanager:GetSecretValue"
-      Resource = [
-        aws_db_instance.app[each.key].master_user_secret[0].secret_arn,
-        var.cloudflare_tunnel_secret_arns[each.key]
-      ]
+      Effect   = "Allow", Action = "secretsmanager:GetSecretValue"
+      Resource = aws_db_instance.app[each.key].master_user_secret[0].secret_arn
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "tunnel_token" {
+  for_each = local.environments
+  role     = aws_iam_role.execution[each.key].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "ssm:GetParameters"
+      Resource = var.cloudflare_tunnel_parameter_arns[each.key]
     }]
   })
 }
@@ -101,7 +111,7 @@ resource "aws_ecs_task_definition" "app" {
       }
       } : null, component == "cloudflared" ? {
       command = ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"]
-      secrets = [{ name = "TUNNEL_TOKEN", valueFrom = var.cloudflare_tunnel_secret_arns[each.key] }]
+      secrets = [{ name = "TUNNEL_TOKEN", valueFrom = var.cloudflare_tunnel_parameter_arns[each.key] }]
     } : null)
   ])
 }
@@ -129,5 +139,5 @@ resource "aws_ecs_service" "app" {
 
   lifecycle { ignore_changes = [desired_count, task_definition] }
 
-  depends_on = [aws_iam_role_policy_attachment.execution, aws_iam_role_policy.db_credentials, aws_iam_role_policy.task]
+  depends_on = [aws_iam_role_policy_attachment.execution, aws_iam_role_policy.db_credentials, aws_iam_role_policy.tunnel_token, aws_iam_role_policy.task]
 }

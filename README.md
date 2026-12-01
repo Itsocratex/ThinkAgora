@@ -44,7 +44,7 @@ Si AWS ya está configurado, actualiza `github_oidc_subject` con el nombre e ID 
 ## 2. Configurar Cloudflare
 
 1. Crea dos túneles administrados, uno para cada entorno. En cada túnel configura el hostname de la tabla con el destino `http://127.0.0.1:8080`. `cloudflared` correrá junto al frontend dentro de la misma tarea ECS.
-2. Crea un secreto **de texto plano** en AWS Secrets Manager para el token de cada túnel, en la misma región del stack y con la clave administrada por AWS para Secrets Manager. Guarda los dos ARN completos. Las credenciales se inyectan en ECS desde Secrets Manager.
+2. En AWS Systems Manager → Parameter Store, crea `/thinkagora/cloudflare/qa` y `/thinkagora/cloudflare/prod` en `us-east-1`. Para cada parámetro elige **Standard**, **SecureString** y la clave administrada `alias/aws/ssm`. En **Value**, pega únicamente el token del túnel correspondiente, disponible en **Networking → Tunnels → Overview → Add a replica**. Guarda los ARN completos de los dos parámetros. ECS los usa para inyectar `TUNNEL_TOKEN` en `cloudflared` al iniciar la tarea. Si cambias un token, inicia una nueva tarea para que lo cargue. [Crear parámetros en AWS](https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-create-console.html)
 3. Configura una aplicación de Cloudflare Access para QA con acceso para el equipo y una política **Service Auth** para GitHub Actions. Guarda `CF_ACCESS_CLIENT_ID` y `CF_ACCESS_CLIENT_SECRET` como secretos del entorno `qa` de GitHub. Si proteges PROD con Access, configura un token y sus secretos también en `prod`.
 4. Verifica que los dos hostnames tengan cobertura HTTPS. Ambos son subdominios de primer nivel y quedan cubiertos por el certificado Universal SSL `*.mateoyunga.dev` cuando los registros están en modo Proxied. [Cobertura de Universal SSL](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)
 
@@ -79,9 +79,9 @@ Crea `infra/aws/thinkagora.auto.tfvars.json` con el formato siguiente. Usa los n
 {
   "region": "us-east-1",
   "github_oidc_subject": "repo:OWNER@OWNER_ID/REPO@REPO_ID:ref:refs/heads/main",
-  "cloudflare_tunnel_secret_arns": {
-    "qa": "ARN_DEL_SECRETO_QA",
-    "prod": "ARN_DEL_SECRETO_PROD"
+  "cloudflare_tunnel_parameter_arns": {
+    "qa": "arn:aws:ssm:us-east-1:AWS_ACCOUNT_ID:parameter/thinkagora/cloudflare/qa",
+    "prod": "arn:aws:ssm:us-east-1:AWS_ACCOUNT_ID:parameter/thinkagora/cloudflare/prod"
   }
 }
 ```
@@ -95,6 +95,8 @@ terraform -chdir=infra/aws plan -out=thinkagora.tfplan
 ```
 
 Revisa el plan antes de aplicarlo. Las bases RDS de QA y PROD se crean con este paso y pueden generar consumo aunque ECS esté en cero. Si aplicaste la configuración anterior, revisa en particular la retirada de los balanceadores, CodePipeline, CodeBuild y el bucket de entregas. Un bucket antiguo con objetos o versiones puede requerir limpieza antes de retirarlo.
+
+Durante `terraform apply`, RDS genera y administra la contraseña del usuario maestro de cada entorno en un secreto de AWS Secrets Manager. Terraform toma automáticamente el ARN de cada secreto y lo referencia en la tarea ECS para inyectar `PGUSER` y `PGPASSWORD` en el backend del piloto. Los secretos de RDS se crean al aprovisionar las bases. [Credenciales administradas por RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html)
 
 ```powershell
 terraform -chdir=infra/aws apply thinkagora.tfplan
