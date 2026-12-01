@@ -18,13 +18,17 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
 read_lease() {
-  count=$(aws s3api list-objects-v2 --bucket "$AWS_STATE_BUCKET" --prefix "$key" --query KeyCount --output text) || return 2
-  [[ $count == 1 ]] || return 1
+  listing=$(aws s3api list-objects-v2 --no-paginate --bucket "$AWS_STATE_BUCKET" --prefix "$key" --output json) || return 2
+  present=$(jq -r --arg key "$key" 'any(.Contents[]?; .Key == $key)' <<< "$listing") || return 2
+  [[ $present == true ]] || return 1
   etag=$(aws s3api get-object --bucket "$AWS_STATE_BUCKET" --key "$key" "$scratch/lease.json" --query ETag --output text) || return 2
-  jq -e --arg env "$environment" '
+  if ! jq -e --arg env "$environment" '
     .environment == $env and (.owner | test("^[0-9]+-[0-9]+$")) and
     (.expires_at | type == "number") and (.images | type == "object")
-  ' "$scratch/lease.json" >/dev/null
+  ' "$scratch/lease.json" >/dev/null; then
+    printf 'La reserva de %s no tiene el formato esperado.\n' "$environment" >&2
+    return 2
+  fi
 }
 
 init() {
@@ -80,7 +84,7 @@ case $operation in
     else
       # La ausencia de la reserva es el caso normal entre entregas. Los errores se propagan.
       status=$?
-      [[ ${count:-} == 0 ]] && exit 0
+      [[ $status == 1 ]] && exit 0
       exit "$status"
     fi
     actual_owner=$(jq -r '.owner' "$scratch/lease.json")

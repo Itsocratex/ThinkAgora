@@ -37,7 +37,7 @@ resource "aws_iam_role_policy" "deploy" {
         Effect = "Allow", Resource = "arn:aws:s3:::${local.files[each.key]}"
         Action = [
           "s3:CreateBucket", "s3:DeleteBucket", "s3:ListBucket", "s3:GetBucket*", "s3:GetLifecycleConfiguration",
-          "s3:GetEncryptionConfiguration", "s3:GetReplicationConfiguration", "s3:PutBucketPublicAccessBlock",
+          "s3:GetAccelerateConfiguration", "s3:GetEncryptionConfiguration", "s3:GetReplicationConfiguration", "s3:PutBucketPublicAccessBlock",
           "s3:PutBucketTagging", "s3:PutLifecycleConfiguration", "s3:ListTagsForResource", "s3:TagResource"
         ]
       },
@@ -59,6 +59,15 @@ resource "aws_iam_role_policy" "deploy" {
           "aws:RequestedRegion"         = var.region
           "ec2:ResourceTag/Project"     = "ThinkAgora"
           "ec2:ResourceTag/Environment" = each.key
+        } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress"]
+        Resource = "arn:aws:ec2:${var.region}:${local.account}:security-group-rule/*"
+        Condition = { StringEquals = {
+          "aws:RequestTag/Project"     = "ThinkAgora"
+          "aws:RequestTag/Environment" = each.key
         } }
       },
       {
