@@ -1,4 +1,4 @@
-name: ThinkAgora AWS smoke release
+name: ThinkAgora · AWS Deployment
 
 on:
   push:
