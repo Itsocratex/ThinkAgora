@@ -1,5 +1,3 @@
-# Prueba estatica. Sustituir esta imagen por las etapas de Node.js para Next.js.
-# TODO Next.js: instalar dependencias, compilar y definir el comando de arranque.
 FROM nginxinc/nginx-unprivileged:stable-alpine
 
 ARG APP_VERSION=local
@@ -12,4 +10,3 @@ RUN if [ "$ENABLE_AWS_SMOKE" = true ]; then cp /tmp/aws-smoke.conf /etc/nginx/co
 USER 101
 
 EXPOSE 8080
-# La imagen base ya proporciona el comando de arranque de Nginx.
