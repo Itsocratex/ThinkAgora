@@ -1,0 +1,54 @@
+:root {
+  /* Colores */
+  --color-bg: #fbf6f0;
+  --color-surface: #fbf6f0;
+  --color-primary: #1f4e8e;
+  --color-text: #1e3557;
+  --color-text-muted: #5b6b80;
+  --color-accent: #ba623e;
+  --color-sand: #eadcc2;
+  --color-sand-light: #f2e9d8;
+  --color-sky: #d2e3ed;
+  --color-info-bg: #eceeed;
+  --color-inactive: #cfd5da;
+  --color-border: #e7e2de;
+
+  /* Tipografía */
+  --font-ui: var(--font-sans), system-ui, sans-serif;
+  --font-reading: var(--font-serif), Georgia, serif;
+
+  /* Radios y espaciados */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; }
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: inherit; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
