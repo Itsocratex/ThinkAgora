@@ -1,0 +1,37 @@
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-6);
+}
+
+.selectable {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.selectable:hover:not(:disabled) {
+  background: var(--color-sand-light);
+}
+
+.selected {
+  background: var(--color-sand-light);
+  border: 2px solid var(--color-primary);
+  /* compensa el borde extra para que la tarjeta no "salte" */
+  padding: calc(var(--space-4) - 1px) calc(var(--space-6) - 1px);
+}
+
+.selectable:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.selectable:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
