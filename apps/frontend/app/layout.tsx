@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="es" className={`${sans.variable} ${serif.variable} ${atkinson.variable}`}>
+    <html lang="es" className={`${atkinson.variable}`}>
       <body>{children}</body>
     </html>
   );

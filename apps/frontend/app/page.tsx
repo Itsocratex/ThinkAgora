@@ -1,3 +1,5 @@
+import { ArrowLeftIcon, ArrowRightIcon, LogoColumnIcon } from "@/components/icons";
+import { AppShell } from "@/components/layout/AppShell";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
 import { Button } from "@/components/ui/Button";
 import { Card, SelectableCard } from "@/components/ui/Card";
@@ -8,11 +10,14 @@ export default function Home() {
   const row = { display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" } as const;
   const section = { display: "grid", gap: 12 } as const;
 
-  return (
-    <main style={{ padding: 48, display: "grid", gap: 40, maxWidth: 1032 }}>
-      <h1>Vitrina de componentes</h1>
-
-      <section style={section}>
+return (
+  <AppShell
+    sidebar={<span style={{ display: "flex", gap: 12, alignItems: "center", color: "var(--accent)" }}><LogoColumnIcon /> <strong style={{ color: "var(--text-primary)", fontSize: 24 }}>ThinkAgora</strong></span>}
+    topBar={<Breadcrumbs items={[{ label: "Todos los cuadernos", href: "#" }, { label: "Variables" }, { label: "Diálogo - Fundamentos" }]} />}
+    actions={<><Button variant="secondary" iconLeft={<ArrowLeftIcon />} disabled>Anterior</Button><Button iconRight={<ArrowRightIcon />}>Siguiente</Button></>}
+  >
+    <div style={{ display: "grid", gap: 40 }}>
+            <section style={section}>
         <h2>Button</h2>
         <div style={row}>
           <Button>Siguiente</Button>
@@ -49,6 +54,7 @@ export default function Home() {
           ]}
         />
       </section>
-    </main>
-  );
+    </div>
+  </AppShell>
+);
 }
