@@ -1,31 +1,68 @@
 :root {
-  /* Colores */
-  --color-bg: #fbf6f0;
-  --color-surface: #fbf6f0;
-  --color-primary: #1f4e8e;
-  --color-text: #1e3557;
-  --color-text-muted: #5b6b80;
-  --color-accent: #ba623e;
-  --color-sand: #eadcc2;
-  --color-sand-light: #f2e9d8;
-  --color-sky: #d2e3ed;
-  --color-info-bg: #eceeed;
-  --color-inactive: #cfd5da;
-  --color-border: #e7e2de;
+  /* Primitivas (Figma › Sprint 0 Actual) */
+  --cream-50: #fbf7ef;
+  --sand-200: #eadcc3;
+  --gray-100: #f5f0e8;
+  --gray-500: #6f6658;
+  --blue-100: #d3e3ed;
+  --blue-300: #8fb8de;
+  --blue-500: #5883b2;
+  --blue-700: #1f4e8c;
+  --blue-800: #173f73;
+  --blue-900: #173b69;
+  --terracotta-100: #f5e8e1;
+  --terracotta-600: #b5532f;
+  --green-50: #eaf7f0;
+
+  /* Tokens semánticos */
+  --bg-canvas: var(--cream-50);
+  --bg-selected: var(--sand-200);
+  --text-primary: var(--blue-700);
+  --text-inverse: var(--cream-50);
+  --text-disabled: var(--gray-500);
+  --border-default: var(--blue-300);
+  --border-focus: var(--terracotta-600);
+  --action-primary: var(--blue-700);
+  --action-primary-hover: var(--blue-800);
+  --action-primary-pressed: var(--blue-900);
+  --action-secondary-hover: var(--blue-100);
+  --action-disabled: var(--sand-200);
+  --accent: var(--terracotta-600);
+  --nav-active: var(--blue-100);
+
+  /* Alfas de blue/700 que usan las capas */
+  --line-subtle: rgba(31, 78, 140, 0.15);  /* bordes de sidebar y topbar */
+  --line-control: rgba(31, 78, 140, 0.2);  /* botón secundario, tarjetas */
+  --text-soft: rgba(31, 78, 140, 0.9);
+  --text-muted: rgba(31, 78, 140, 0.75);
+  --text-faint: rgba(31, 78, 140, 0.45);
 
   /* Tipografía */
-  --font-ui: var(--font-sans), system-ui, sans-serif;
-  --font-reading: var(--font-serif), Georgia, serif;
+  --font-ui: var(--font-atkinson), system-ui, sans-serif;
+  --text-caption: 12px;  /* lh 16 */
+  --text-label: 14px;    /* lh 20 */
+  --text-body: 16px;     /* lh 24 */
+  --text-heading: 24px;  /* lh 32 */
 
-  /* Radios y espaciados */
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-6: 24px;
-  --space-8: 32px;
+  /* Radios y espacios (escala de Figma) */
+  --radius-s: 4px;
+  --radius-m: 8px;
+  --radius-l: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-48: 48px;
+  --space-56: 56px;
+
+  /* Dimensiones y movimiento */
+  --sidebar-width: 280px;
+  --control-lg: 48px;
+  --motion-fast: 0.16s ease-out;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -33,9 +70,11 @@
 html, body { height: 100%; }
 
 body {
-  background: var(--color-bg);
-  color: var(--color-text);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
   font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: 24px;
   -webkit-font-smoothing: antialiased;
 }
 
