@@ -1,6 +1,7 @@
 import { ArrowLeftIcon, ArrowRightIcon } from "@/components/icons";
 import { AppShell } from "@/components/layout/AppShell";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { TopBar } from "@/components/layout/TopBar";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -26,7 +27,18 @@ return (
     ]}
   />
 }
-    topBar={<Breadcrumbs items={[{ label: "Todos los cuadernos", href: "#" }, { label: "Variables" }, { label: "Diálogo - Fundamentos" }]} />}
+    topBar={
+  <TopBar
+    crumbs={[
+      { label: "Todos los cuadernos", href: "#" },
+      { label: "Programación", href: "#" },
+      { label: "Variables" },
+      { label: "Diálogo - Fundamentos" },
+    ]}
+    userName="Sebastián"
+    userInitials="SM"
+  />
+}
     actions={<><Button variant="secondary" iconLeft={<ArrowLeftIcon />} disabled>Anterior</Button><Button iconRight={<ArrowRightIcon />}>Siguiente</Button></>}
   >
     <div style={{ display: "grid", gap: 40 }}>
