@@ -30,9 +30,10 @@
   align-items: center;
   justify-content: space-between;
   margin: 0 var(--space-48);
-  padding: var(--space-16) 0 var(--space-12);
   border-bottom: 0.667px solid var(--line-subtle);
-   padding: var(--space-8) 0 var(--space-12);
+  padding: var(--space-8) 0 var(--space-12);
+  padding-top: 30px;
+  padding-bottom: 30px;
 }
 
 .content {

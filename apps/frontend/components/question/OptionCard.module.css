@@ -1,0 +1,26 @@
+/* Insignia de letra (Icon-Full): 32×32 */
+.badge {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border: 0.667px solid rgba(31, 78, 140, 0.25);
+  border-radius: var(--radius-l);
+  background: rgba(234, 220, 195, 0.6);
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: 24px;
+  font-weight: 700;
+}
+
+.text {
+  padding-top: var(--space-8);
+  font-size: var(--text-body);
+  line-height: 24px;
+}
+
+/* Variante Pregunta-Select: la insignia pasa a cream */
+.option[aria-pressed="true"] .badge {
+  background: var(--cream-50);
+}

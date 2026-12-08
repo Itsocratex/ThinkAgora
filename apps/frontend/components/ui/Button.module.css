@@ -6,7 +6,7 @@
   min-height: var(--control-lg);
   padding: 0 var(--space-20);
   border: 1.44px solid transparent;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-l);
   font: inherit;
   font-size: var(--text-body);
   line-height: 24px;

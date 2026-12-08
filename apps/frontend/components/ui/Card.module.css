@@ -1,23 +1,28 @@
 .card {
   background: var(--cream-50);
   border: 1.44px solid var(--line-control);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-xl);
   padding: var(--space-12) var(--space-16);
 }
 
 .selectable {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-12);
   width: 100%;
   font: inherit;
   color: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--motion-fast);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast), color var(--motion-fast);
 }
 .selectable:hover { border-color: var(--blue-500); } /* token border/hover */
 .selectable:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 
-/* Estado seleccionado: lo tomamos del frame de opción seleccionada en HU04 */
-.selected {}
+
+
+/* Variante "Pregunta-Select" de Figma */
+.selected {
+  background: var(--action-primary);
+  color: var(--text-inverse);
+}
