@@ -22,9 +22,9 @@ export function Button({
       className={[styles.button, styles[variant], className].filter(Boolean).join(" ")}
       {...rest}
     >
-      {iconLeft && <span aria-hidden="true">{iconLeft}</span>}
+      {iconLeft && <span aria-hidden="true" className={styles.icon}>{iconLeft}</span>}
       {children}
-      {iconRight && <span aria-hidden="true">{iconRight}</span>}
+      {iconRight && <span aria-hidden="true" className={styles.icon}>{iconRight}</span>}
     </button>
   );
 }
