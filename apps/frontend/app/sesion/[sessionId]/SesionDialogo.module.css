@@ -1,0 +1,60 @@
+.dialog {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* TopSection: padding 8/48, gap 16 (el 16 de arriba es el gap tras la barra superior) */
+.top {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding: var(--space-16) var(--space-48) var(--space-8);
+  padding-bottom: 25px; 
+}
+
+/* Section answer: 369px fijos, padding 12/16, fondo arena */
+.answer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 369px;
+  padding: var(--space-12) var(--space-16);
+  border-top: 0.667px solid var(--line-control);
+  background: var(--sand-200);
+}
+
+.answerHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+
+.chatIcon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.answerTitle {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 24px;
+  font-weight: 700;
+}
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: var(--space-8) 0;
+}
+
+.answerActions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 72px;
+}
