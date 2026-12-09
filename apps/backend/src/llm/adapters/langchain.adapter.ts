@@ -17,7 +17,8 @@ export class LangChainAdapter implements LlmProvider {
   ): Promise<LlmProviderResponse> {
     let schema: Record<string, unknown>;
     try {
-      schema = z.toJSONSchema(request.schema, { io: 'input' });
+      // Pass only the JSON Schema fields. Zod validates once, in LlmService.
+      schema = { ...z.toJSONSchema(request.schema, { io: 'input' }) };
     } catch {
       throw new LlmError('INVALID_SCHEMA');
     }

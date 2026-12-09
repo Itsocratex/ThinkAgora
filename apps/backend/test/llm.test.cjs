@@ -180,6 +180,87 @@ test('authentication and invalid configuration fail without retries', async (con
     { code: 'CONFIGURATION' });
 });
 
+function anthropicToolResponse(output) {
+  return Response.json({
+    id: 'msg_test',
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-effective-test',
+    content: [{ id: 'toolu_test', type: 'tool_use', name: 'structured_response', input: output }],
+    stop_reason: 'tool_use',
+    stop_sequence: null,
+    usage: { input_tokens: 12, output_tokens: 7 },
+  });
+}
+
+test('Claude output that fails Zod validation uses one request and no retry', async (context) => {
+  const fetch = context.mock.method(globalThis, 'fetch', async () =>
+    anthropicToolResponse({ answer: 'invalid' }));
+  const config = new LlmConfig({ ...environment, ANTHROPIC_API_KEY: 'test-only' });
+  const service = new LlmService(new LangChainAdapter(config), config);
+  const budget = service.createBudget();
+
+  await assert.rejects(service.generateStructured(request, budget), { code: 'INVALID_OUTPUT', retryable: false });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(budget.snapshot().calls, 1);
+  assert.equal(budget.snapshot().retries, 0);
+});
+
+test('a Claude response whose Zod validation times out uses one request and no retry', async (context) => {
+  const fetch = context.mock.method(globalThis, 'fetch', async () => anthropicToolResponse(response.output));
+  const config = new LlmConfig({ ...environment, ANTHROPIC_API_KEY: 'test-only' });
+  const service = new LlmService(new LangChainAdapter(config), config);
+  const budget = service.createBudget();
+  let validationStarted = false;
+  const schema = request.schema.superRefine(() => {
+    validationStarted = true;
+    return new Promise(() => {});
+  });
+
+  const error = await service.generateStructured({ ...request, schema }, budget).catch(error => error);
+  assert.ok(validationStarted);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(budget.snapshot().calls, 1);
+  assert.equal(budget.snapshot().retries, 0);
+  assert.equal(budget.snapshot().accountedTokens, 19);
+  assert.equal(error.code, 'INVALID_OUTPUT');
+  assert.equal(error.retryable, false);
+});
+
+test('exceptions thrown by Zod cannot be interpreted as provider errors', async (context) => {
+  const respond = context.mock.fn(() => response);
+  const service = createService(context, respond);
+  const budget = service.createBudget();
+  const schema = request.schema.superRefine(() => {
+    throw Object.assign(new Error('sensitive validation detail'), { name: 'TimeoutError' });
+  });
+
+  await assert.rejects(service.generateStructured({ ...request, schema }, budget), error =>
+    error.code === 'INVALID_OUTPUT' && !error.retryable && !error.message.includes('sensitive'));
+  assert.equal(respond.mock.callCount(), 1);
+  assert.equal(budget.snapshot().retries, 0);
+});
+
+test('permanent provider errors and missing credentials do not consume a retry', async (context) => {
+  context.mock.method(Logger.prototype, 'log', () => {});
+  const fetch = context.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ type: 'error', error: { type: 'api_error', message: 'not implemented' } }, { status: 501 }));
+
+  const withoutKey = new LlmConfig(environment);
+  const unconfigured = new LlmService(new LangChainAdapter(withoutKey), withoutKey);
+  const unconfiguredBudget = unconfigured.createBudget();
+  await assert.rejects(unconfigured.generateStructured(request, unconfiguredBudget), { code: 'CONFIGURATION' });
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(unconfiguredBudget.snapshot().retries, 0);
+
+  const config = new LlmConfig({ ...environment, ANTHROPIC_API_KEY: 'test-only' });
+  const service = new LlmService(new LangChainAdapter(config), config);
+  const budget = service.createBudget();
+  await assert.rejects(service.generateStructured(request, budget), { code: 'PROVIDER', retryable: false });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(budget.snapshot().retries, 0);
+});
+
 test('Anthropic adapter uses structured tool output and normalizes actual SDK response metadata via fake HTTP', async (context) => {
   const fake = context.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(new URL(url).origin, 'https://api.anthropic.com');
@@ -188,16 +269,7 @@ test('Anthropic adapter uses structured tool output and normalizes actual SDK re
     assert.equal(payload.max_tokens, 100);
     assert.equal(payload.tools[0].name, 'structured_response');
     assert.equal(payload.tools[0].input_schema.properties.answer.type, 'integer');
-    return Response.json({
-      id: 'msg_test',
-      type: 'message',
-      role: 'assistant',
-      model: 'claude-effective-test',
-      content: [{ id: 'toolu_test', type: 'tool_use', name: 'structured_response', input: { answer: 42 } }],
-      stop_reason: 'tool_use',
-      stop_sequence: null,
-      usage: { input_tokens: 12, output_tokens: 7 },
-    });
+    return anthropicToolResponse(response.output);
   });
   const config = new LlmConfig({ ...environment, ANTHROPIC_API_KEY: 'test-only' });
   const adapter = new LangChainAdapter(config);
@@ -219,6 +291,13 @@ test('Anthropic adapter disables SDK retries so the service owns the retry budge
     ...config.forAgent('tutor'), signal: new AbortController().signal,
   }), error => error.code === 'TRANSIENT' && !error.message.includes('sensitive'));
   assert.equal(fake.mock.callCount(), 1);
+
+  const service = new LlmService(adapter, config);
+  const budget = service.createBudget();
+  await assert.rejects(service.generateStructured(request, budget), { code: 'TRANSIENT' });
+  assert.equal(fake.mock.callCount(), 3);
+  assert.equal(budget.snapshot().calls, 1);
+  assert.equal(budget.snapshot().retries, 1);
 });
 
 test('concurrent responses settle tokens before asynchronous Zod validation', async (context) => {

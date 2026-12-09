@@ -68,13 +68,18 @@ export class LlmService {
       }
       settled = true;
       if (settle(usage)) throw new LlmError('BUDGET_EXHAUSTED');
-      const parsed = await Promise.race([request.schema.safeParseAsync(response.output), deadline]);
-      if (performance.now() - startedAt >= timeoutMs) throw new LlmError('TIMEOUT');
-      if (!parsed.success || response.finishReason === 'max_tokens' || response.finishReason === 'refusal'
+      if (response.finishReason === 'max_tokens' || response.finishReason === 'refusal'
         || response.finishReason === 'model_context_window_exceeded') {
         throw new LlmError('INVALID_OUTPUT');
       }
-      return parsed.data;
+
+      try {
+        const parsed = await Promise.race([request.schema.safeParseAsync(response.output), deadline]);
+        if (parsed.success && performance.now() - startedAt < timeoutMs) return parsed.data;
+      } catch {
+        // A validation error or expired deadline after the response is not a provider failure.
+      }
+      throw new LlmError('INVALID_OUTPUT');
     } catch (error) {
       const failure = normalizeLlmError(error);
       outcome = failure.code;

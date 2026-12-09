@@ -21,7 +21,7 @@ El equipo debe confirmar los identificadores de modelo, los límites de tokens y
 
 ## Presupuesto y métricas
 
-Una ejecución admite hasta cuatro llamadas ordinarias y un reintento técnico compartido para fallos transitorios, límites de tasa o timeouts. El adaptador desactiva los reintentos del SDK y de LangChain. Una respuesta inválida, truncada o rechazada por el modelo no consume el reintento técnico. El timeout de cada llamada queda acotado por el tiempo global restante.
+Una ejecución admite hasta cuatro llamadas ordinarias y un reintento técnico compartido para fallos transitorios del proveedor, incluidos los límites de tasa y el timeout mientras se espera su respuesta. El adaptador desactiva los reintentos del SDK y de LangChain. Si Zod rechaza la respuesta, lanza un error o agota el tiempo restante, el servicio devuelve `INVALID_OUTPUT` al consumidor y conserva el reintento técnico. Las salidas truncadas y las negativas del modelo también devuelven `INVALID_OUTPUT`. Los errores permanentes de configuración o autenticación se propagan con su código original. El timeout de cada llamada queda acotado por el tiempo global restante.
 
 Las llamadas simultáneas reservan el máximo de salida de cada solicitud. Al recibir la respuesta se contabilizan los tokens reales reportados de entrada y salida. Si el proveedor no reporta consumo, se carga la reserva de salida y se contabiliza el intento sin métricas. El consumo real de entrada solo está disponible después de la respuesta. Si una llamada sobrepasa el límite, el servicio rechaza el resultado y bloquea las llamadas posteriores. El presupuesto local no equivale a una cuota de facturación.
 

@@ -23,6 +23,8 @@ export class LlmError extends Error {
   }
 }
 
+const TRANSIENT_PROVIDER_STATUSES = new Set([409, 500, 502, 503, 504, 529]);
+
 /** Map SDK errors without retaining the provider message, request or response. */
 export function normalizeLlmError(error: unknown): LlmError {
   if (error instanceof LlmError) return error;
@@ -34,7 +36,7 @@ export function normalizeLlmError(error: unknown): LlmError {
   if (failure.status === 408 || failure.name === 'APIConnectionTimeoutError' || failure.name === 'TimeoutError') {
     return new LlmError('TIMEOUT');
   }
-  if (failure.status === 409 || (failure.status ?? 0) >= 500 || failure.name === 'APIConnectionError') {
+  if (TRANSIENT_PROVIDER_STATUSES.has(failure.status ?? 0) || failure.name === 'APIConnectionError') {
     return new LlmError('TRANSIENT');
   }
   return new LlmError('PROVIDER');
