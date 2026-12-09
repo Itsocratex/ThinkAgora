@@ -1,0 +1,36 @@
+import type { LlmBudget } from '../../../llm/llm-budget';
+import type {
+  CorrectionEvidence,
+  CorrectionInput,
+  CorrectionOutput,
+  CorrectionPlan,
+  EvaluationResult,
+  FeedbackIssue,
+  LearningPathCandidate,
+  LearningPathInput,
+  TargetedCorrectionOutput,
+} from './learning-path.contracts';
+
+export const LEARNING_PATH_COLLABORATORS = Symbol('LEARNING_PATH_COLLABORATORS');
+
+export type StructuralValidation = { valid: true } | { valid: false; diagnostics: string[] };
+
+export interface LearningPathCollaborators {
+  tutor: {
+    generate(input: LearningPathInput, budget: LlmBudget): Promise<LearningPathCandidate>;
+    correct(input: CorrectionInput, budget: LlmBudget): Promise<CorrectionOutput>;
+  };
+  evaluator: {
+    evaluate(input: LearningPathInput, candidate: LearningPathCandidate, budget: LlmBudget): Promise<EvaluationResult>;
+  };
+  validation: {
+    validateCandidate(input: LearningPathInput, candidate: LearningPathCandidate): StructuralValidation;
+    validateReport(input: LearningPathInput, candidate: LearningPathCandidate, report: EvaluationResult): boolean;
+    planCorrection(input: LearningPathInput, candidate: LearningPathCandidate, evidence: CorrectionEvidence): CorrectionPlan | null;
+    applyCorrection(
+      input: Extract<CorrectionInput, { mode: 'TARGETED' }>,
+      replacements: TargetedCorrectionOutput,
+    ): LearningPathCandidate | null;
+    applyFallback(input: LearningPathInput, candidate: LearningPathCandidate, issues: FeedbackIssue[]): LearningPathCandidate | null;
+  };
+}

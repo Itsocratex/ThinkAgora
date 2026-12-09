@@ -1,5 +1,14 @@
 import { Module } from '@nestjs/common';
 import { LlmModule } from '../llm/llm.module';
+import { LEARNING_PATH_COLLABORATORS } from './graphs/learning-path/learning-path.collaborators';
+import { LearningPathGraph } from './graphs/learning-path/learning-path.graph';
 
-@Module({ imports: [LlmModule] })
+@Module({
+  imports: [LlmModule],
+  providers: [
+    { provide: LEARNING_PATH_COLLABORATORS, useValue: null },
+    LearningPathGraph,
+  ],
+  exports: [LearningPathGraph],
+})
 export class TutoringModule {}
