@@ -31,14 +31,15 @@
   justify-content: space-between;
   margin: 0 var(--space-48);
   border-bottom: 0.667px solid var(--line-subtle);
-  padding: var(--space-8) 0 var(--space-12);
-  padding-top: 30px;
-  padding-bottom: 30px;
+  padding: var(--space-8) 0 var(--space-12);;
 }
 
-.content {
-  flex: 1;
-  padding: var(--space-16) var(--space-48);
+
+/* Pantallas que controlan su propio espaciado (diálogo socrático) */
+.fullBleed {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
 }
 /* Bottombar: 76px, padding 14/56, fondo cream 95% con blur */
 .actions {

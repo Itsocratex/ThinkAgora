@@ -38,6 +38,7 @@
   --text-faint: rgba(31, 78, 140, 0.45);
 
   /* Tipografía */
+    --font-editorial: var(--font-source-serif), Georgia, serif;
   --font-ui: var(--font-atkinson), system-ui, sans-serif;
   --text-caption: 12px;  /* lh 16 */
   --text-label: 14px;    /* lh 20 */
