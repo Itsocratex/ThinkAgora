@@ -56,6 +56,8 @@ export type SessionCompleted = SessionBase & {
 };
 
 export type Session = SessionPreparing | SessionAwaiting | SessionFeedbackReady | SessionFailed | SessionCompleted;
+export type Subject = { id: string; name: string };
+export type Topic = { id: string; name: string };
 
 export type PreparingResponse = { sessionId: string; status: "PREPARING" };
 
