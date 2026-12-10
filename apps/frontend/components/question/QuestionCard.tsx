@@ -6,7 +6,7 @@ type QuestionCardProps = {
   current: number;
   total: number;
   statement: string;
-  hint?: string; // en Figma, pero aún no viene en el contrato
+  hint?: string; // instrucción fija de la fase; no viene de la API
 };
 
 export function QuestionCard({ tutorLabel, current, total, statement, hint }: QuestionCardProps) {
