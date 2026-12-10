@@ -20,6 +20,8 @@ import styles from "./SesionDialogo.module.css";
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
 const LETTERS = ["A", "B", "C", "D"];
+const INSTRUCCION_FUNDAMENTOS =
+  "Lee cada situación y elige la opción que mejor la explique. Después de responder, revisa la retroalimentación.";
 
 // Pregunta ya superada en esta visita: su id y su número en el recorrido
 type Visited = { questionId: string; number: number };
@@ -128,9 +130,10 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
           <WizardBar steps={STEPS} current={0} />
           <QuestionCard
             tutorLabel="Tutor socrático · Fundamentos"
-            current={number}
-            total={session.progress.totalQuestions}
-            statement={question.statement}
+            hint={INSTRUCCION_FUNDAMENTOS}
+            current={progress.currentQuestion}
+            total={progress.totalQuestions}
+            statement={currentQuestion.statement}
           />
         </div>
 
