@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { LlmConfig } from './config/llm.config';
 import { LLM_PROVIDER } from './interfaces/llm-provider';
-import type { LlmProvider, LlmProviderResponse, LlmRequest, LlmUsage } from './interfaces/llm-provider';
+import type { LlmAgent, LlmProvider, LlmProviderResponse, LlmRequest, LlmUsage } from './interfaces/llm-provider';
 import { LlmBudget } from './llm-budget';
 import { LlmError, normalizeLlmError } from './llm-error';
 
@@ -16,6 +16,11 @@ export class LlmService {
 
   createBudget(): LlmBudget {
     return new LlmBudget(this.config.executionLimits());
+  }
+
+  assertCanGenerate(agent: LlmAgent, budget: LlmBudget): void {
+    const { maxOutputTokens } = this.config.forAgent(agent);
+    if (!budget.canTake(maxOutputTokens, false)) throw new LlmError('BUDGET_EXHAUSTED');
   }
 
   async generateStructured<T>(request: LlmRequest<T>, budget: LlmBudget): Promise<T> {
