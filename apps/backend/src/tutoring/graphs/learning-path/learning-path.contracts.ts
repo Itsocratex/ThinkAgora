@@ -91,8 +91,12 @@ export const evaluationResultSchema = z.strictObject({
   suggestions: z.array(text),
 });
 
+const feedbackReplacementSchema = z.strictObject({ questionId: text, optionId: text, feedback: text });
+
+export const fallbackReplacementsSchema = z.array(feedbackReplacementSchema).min(1);
+
 export const targetedCorrectionOutputSchema = z.strictObject({
-  feedbackReplacements: z.array(z.strictObject({ questionId: text, optionId: text, feedback: text })),
+  feedbackReplacements: z.array(feedbackReplacementSchema),
   questionReplacements: z.array(questionSchema),
 }).refine(({ feedbackReplacements, questionReplacements }) =>
   feedbackReplacements.length + questionReplacements.length > 0);
@@ -104,6 +108,7 @@ export type EvaluationIssue = z.infer<typeof issueSchema>;
 export type FeedbackIssue = Extract<EvaluationIssue, { scope: 'FEEDBACK' }>;
 export type CorrectionTarget = z.infer<typeof targetSchema>;
 export type TargetedCorrectionOutput = z.infer<typeof targetedCorrectionOutputSchema>;
+export type FallbackReplacements = z.infer<typeof fallbackReplacementsSchema>;
 
 export type CorrectionEvidence = { issues: EvaluationIssue[] } | { diagnostics: string[] };
 export type CorrectionPlan =

@@ -183,11 +183,11 @@ function fixtures(context, options = {}) {
         correction.candidate.questions[0].options[1].feedback = replacements.feedbackReplacements[0].feedback;
         return correction.candidate;
       },
-      applyFallback(_learningPathInput, candidate, issues) {
+      applyFallback(_learningPathInput, _candidate, issues) {
         events.push('fallback');
         assert.deepEqual(issues, [issue]);
-        candidate.questions[0].options[1].feedback = 'Fallback simulado';
-        return candidate;
+        const { questionId, optionId } = target;
+        return [{ questionId, optionId, feedback: 'Fallback simulado' }];
       },
     },
   };
@@ -292,10 +292,19 @@ test('an incomplete D11.5 report or a report rejected by the validator terminate
 
 test('isolated feedback failures can use the authorized fallback only after the single correction', async (context) => {
   const f = fixtures(context, { reports: [reportWith('feedback'), reportWith('feedback')] });
+  const fallback = f.ports.validation.applyFallback;
+  f.ports.validation.applyFallback = (learningPathInput, candidate, issues) => {
+    const question = candidate.questions[0];
+    question.correctOptionId = 'B';
+    question.statement = 'Enunciado alterado';
+    question.options[0].text = 'Alternativa alterada';
+    candidate.conceptualPlan.concepts[0].concept = 'Plan alterado';
+    return fallback(learningPathInput, candidate, issues);
+  };
   const result = await f.graph.execute(input);
-  assert.equal(result.status, 'APPROVED');
-  assert.deepEqual(result.fallbackTargets, [target]);
-  assert.equal(result.learningPath.questions[0].options[1].feedback, 'Fallback simulado');
+  const expected = structuredClone(f.evaluated[1]);
+  expected.questions[0].options[1].feedback = 'Fallback simulado';
+  assert.deepEqual(result, { status: 'APPROVED', learningPath: expected, fallbackTargets: [target] });
   assert.equal(f.corrections.length, 1);
   assert.equal(f.calls.length, 4);
   assert.deepEqual(f.events.slice(-4), ['validateCandidate', 'evaluate', 'validateReport', 'fallback']);
@@ -374,4 +383,68 @@ test('Evaluator INVALID_OUTPUT ends the execution without correction or fallback
     { status: 'ERROR', error: { code: 'INVALID_REPORT', llmCode: 'INVALID_OUTPUT' } });
   assert.deepEqual(f.events, ['generate', 'validateCandidate', 'evaluate']);
   assert.deepEqual(f.calls, ['tutor', 'evaluator']);
+});
+
+test('fallback rejects a complete candidate with a changed correct answer', async (context) => {
+  const f = fixtures(context, { reports: [reportWith('feedback'), reportWith('feedback')] });
+  f.ports.validation.applyFallback = (_input, candidate) => {
+    candidate.questions[0].correctOptionId = 'B';
+    return candidate;
+  };
+
+  assert.deepEqual(await f.graph.execute(input), { status: 'ERROR', error: { code: 'FALLBACK_REJECTED' } });
+});
+
+test('fallback rejects unauthorized, duplicate, incomplete and extra replacement data', async (context) => {
+  const replacement = optionId => ({ questionId: 'q1', optionId, feedback: 'Fallback simulado' });
+  const cases = [
+    { name: 'unreported distractor', replacements: [replacement('C')] },
+    { name: 'correct option even if reported', failedSecondOption: 'A', replacements: [replacement('B'), replacement('A')] },
+    { name: 'duplicate entry', failedSecondOption: 'C', replacements: [replacement('B'), replacement('B')] },
+    { name: 'missing a reported target', failedSecondOption: 'C', replacements: [replacement('B')] },
+    { name: 'fields beyond feedback', replacements: [{ ...replacement('B'), correctOptionId: 'B' }] },
+  ];
+
+  for (const { name, failedSecondOption, replacements } of cases) {
+    await context.test(name, async (subtest) => {
+      const initialReport = reportWith('feedback');
+      const currentReport = reportWith('feedback');
+      for (const report of [initialReport, currentReport]) {
+        const passingCriteria = { ...report.feedbackChecks[0].criteria, indirectness: 1 };
+        report.feedbackChecks.push({ questionId: 'q1', optionId: 'C', criteria: passingCriteria });
+      }
+      if (failedSecondOption) {
+        const additionalIssue = { ...issue, optionId: failedSecondOption };
+        if (failedSecondOption === 'A') {
+          currentReport.feedbackChecks.push({ ...currentReport.feedbackChecks[0], optionId: 'A' });
+        } else {
+          currentReport.feedbackChecks[1].criteria.indirectness = 0;
+        }
+        currentReport.issues.push(additionalIssue);
+      }
+
+      const f = fixtures(subtest, { reports: [initialReport, currentReport] });
+      const generate = f.ports.tutor.generate;
+      f.ports.tutor.generate = async (...args) => {
+        const candidate = await generate(...args);
+        candidate.questions[0].options.push({
+          id: 'C',
+          text: 'La ubicación de la casilla.',
+          possibleMisconception: 'Confunde posición y valor.',
+          feedback: '¿Se movió la casilla?',
+        });
+        return candidate;
+      };
+      f.ports.validation.applyFallback = (_input, _candidate, issues) => {
+        f.events.push('fallback');
+        issues.push({ ...issue, optionId: 'C' });
+        return replacements;
+      };
+
+      assert.deepEqual(await f.graph.execute({ ...input, optionsPerQuestion: 3 }),
+        { status: 'ERROR', error: { code: 'FALLBACK_REJECTED' } });
+      assert.equal(f.events.at(-1), 'fallback');
+      assert.equal(f.calls.length, 4);
+    });
+  }
 });

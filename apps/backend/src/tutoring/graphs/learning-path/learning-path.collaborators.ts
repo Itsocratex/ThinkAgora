@@ -5,6 +5,7 @@ import type {
   CorrectionOutput,
   CorrectionPlan,
   EvaluationResult,
+  FallbackReplacements,
   FeedbackIssue,
   LearningPathCandidate,
   LearningPathInput,
@@ -31,6 +32,10 @@ export interface LearningPathCollaborators {
       input: Extract<CorrectionInput, { mode: 'TARGETED' }>,
       replacements: TargetedCorrectionOutput,
     ): LearningPathCandidate | null;
-    applyFallback(input: LearningPathInput, candidate: LearningPathCandidate, issues: FeedbackIssue[]): LearningPathCandidate | null;
+    applyFallback(
+      input: LearningPathInput,
+      candidate: LearningPathCandidate,
+      issues: FeedbackIssue[],
+    ): FallbackReplacements | null;
   };
 }

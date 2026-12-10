@@ -7,6 +7,7 @@ import { LEARNING_PATH_COLLABORATORS } from './learning-path.collaborators';
 import type { LearningPathCollaborators, StructuralValidation } from './learning-path.collaborators';
 import {
   evaluationResultSchema,
+  fallbackReplacementsSchema,
   learningPathCandidateSchema,
   learningPathInputSchema,
   targetedCorrectionOutputSchema,
@@ -201,15 +202,45 @@ export class LearningPathGraph {
           return { result: errorResult('INVALID_REPORT') };
         }
         // This node is reachable only from the residual-feedback branch of decide.
-        const issues = state.validatedReport.report.issues.filter(issue => issue.scope === 'FEEDBACK');
-        const candidate = learningPathCandidateSchema.safeParse(validation.applyFallback(
+        const report = state.validatedReport.report;
+        const issues = report.issues.filter(issue => issue.scope === 'FEEDBACK');
+        const targetKey = (questionId: string, optionId: string) => JSON.stringify([questionId, optionId]);
+        const targets = new Map(issues.map(({ questionId, optionId }) => [
+          targetKey(questionId, optionId),
+          { scope: 'FEEDBACK' as const, questionId, optionId },
+        ]));
+        const checks = new Map(report.feedbackChecks.map(check => [targetKey(check.questionId, check.optionId), check.criteria]));
+        if (issues.some(issue => checks.get(targetKey(issue.questionId, issue.optionId))?.[issue.criterion] !== 0)
+          || [...checks].some(([key, criteria]) => Object.values(criteria).includes(0) && !targets.has(key))) {
+          return { result: errorResult('INVALID_REPORT') };
+        }
+
+        const replacements = fallbackReplacementsSchema.safeParse(validation.applyFallback(
           structuredClone(state.input), structuredClone(state.candidate), structuredClone(issues),
         ));
-        if (!candidate.success) return { result: errorResult('FALLBACK_REJECTED') };
+        if (!replacements.success || replacements.data.length !== targets.size) {
+          return { result: errorResult('FALLBACK_REJECTED') };
+        }
+
+        const learningPath = structuredClone(state.candidate);
+        const appliedTargets = new Set<string>();
+        for (const { questionId, optionId, feedback } of replacements.data) {
+          const key = targetKey(questionId, optionId);
+          const [question, ...otherQuestions] = learningPath.questions.filter(item => item.id === questionId);
+          if (!targets.has(key) || appliedTargets.has(key) || !question || otherQuestions.length
+            || question.correctOptionId === optionId) {
+            return { result: errorResult('FALLBACK_REJECTED') };
+          }
+          const [option, ...otherOptions] = question.options.filter(item => item.id === optionId);
+          if (!option || otherOptions.length) return { result: errorResult('FALLBACK_REJECTED') };
+          option.feedback = feedback;
+          appliedTargets.add(key);
+        }
+
         return { result: {
           status: 'APPROVED',
-          learningPath: candidate.data,
-          fallbackTargets: issues.map(({ questionId, optionId }) => ({ scope: 'FEEDBACK', questionId, optionId })),
+          learningPath,
+          fallbackTargets: [...targets.values()],
         } as const };
       })
       .addEdge(START, 'generate')
