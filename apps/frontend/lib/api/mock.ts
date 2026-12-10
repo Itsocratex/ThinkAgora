@@ -1,5 +1,5 @@
 import { ApiError } from "./errors";
-import type { Answer, Feedback, PreparingResponse, Question, Session } from "./types";
+import type { Answer, Feedback, PreparingResponse, Question, Session, Subject, Topic } from "./types";
 
 // Datos simulados mientras el backend no expone /sessions (#65)
 
@@ -27,6 +27,11 @@ const question: Question = {
 };
 
 const CORRECT_OPTION = "opt_01";
+const subjects: Subject[] = [{ id: "sub_01", name: "Programación" }];
+
+const topicsBySubject: Record<string, Topic[]> = {
+  sub_01: [{ id: "topic_01", name: "Variables" }],
+};
 
 const feedbackByOption: Record<string, Feedback> = {
   opt_01: { type: "CONFIRMATION", text: "Elegiste la opción que describe con mayor precisión el concepto." },
@@ -114,4 +119,18 @@ export async function submitAnswer(sessionId: string, questionId: string, option
   state.answer = { questionId, selectedOptionId: optionId, isCorrect: optionId === CORRECT_OPTION };
   state.feedback = feedback;
   return buildSession(sessionId);
+}
+
+export async function getSubjects(): Promise<Subject[]> {
+  await wait(300);
+  return subjects;
+}
+
+export async function getTopics(subjectId: string): Promise<Topic[]> {
+  await wait(300);
+  const topics = topicsBySubject[subjectId];
+  if (!topics) {
+    throw new ApiError(404, "RESOURCE_NOT_FOUND", "El recurso solicitado no está disponible.");
+  }
+  return topics;
 }
