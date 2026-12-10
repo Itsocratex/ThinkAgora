@@ -1,5 +1,5 @@
 import { ApiError } from "./errors";
-import type { HttpErrorCode, PreparingResponse, Session, Subject, Topic } from "./types";
+import type { HttpErrorCode, PreparingResponse, QuestionReview, Session, Subject, Topic } from "./types";
 
 // Cliente real: todas las llamadas al backend pasan por aquí (#65)
 
@@ -53,4 +53,10 @@ export function getSession(sessionId: string): Promise<Session> {
 
 export function submitAnswer(sessionId: string, questionId: string, optionId: string): Promise<Session> {
   return request("POST", `/sessions/${id(sessionId)}/answers`, { questionId, optionId });
+}
+export function advance(sessionId: string, questionId: string): Promise<Session> {
+  return request("POST", `/sessions/${id(sessionId)}/advance`, { questionId });
+}
+export function getQuestionReview(sessionId: string, questionId: string): Promise<QuestionReview> {
+  return request("GET", `/sessions/${id(sessionId)}/questions/${id(questionId)}`);
 }

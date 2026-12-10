@@ -1,53 +1,94 @@
 import { ApiError } from "./errors";
-import type { Answer, Feedback, PreparingResponse, Question, Session, Subject, Topic } from "./types";
+import type { Answer, Feedback, PreparingResponse, Question, QuestionReview, Session, Subject, Topic } from "./types";
 
-// Datos simulados mientras el backend no expone /sessions (#65)
+// Datos simulados mientras el backend no expone /sessions (#65).
+// Solo trae 2 de las 6 preguntas de Fundamentos (#76).
 
 const PREPARING_MS = 3000;
+const TOTAL_QUESTIONS = 6;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-type MockState = { createdAt: number; answer: Answer | null; feedback: Feedback | null };
+type MockState = {
+  createdAt: number;
+  index: number; // posición de la pregunta activa en `questions`
+  completed: boolean;
+  answer: Answer | null;
+  feedback: Feedback | null;
+  registered: Record<string, { answer: Answer; feedback: Feedback }>; // respondidas, para revisarlas
+};
 const sessions = new Map<string, MockState>();
+
+const newState = (): MockState => ({
+  createdAt: Date.now(),
+  index: 0,
+  completed: false,
+  answer: null,
+  feedback: null,
+  registered: {},
+});
 
 const scenario = {
   title: "El marcador del partido",
   description: "Eres el encargado de registrar los puntos durante un partido de básquet.",
 };
 
-const question: Question = {
-  id: "q_01",
-  statement:
-    "Imagina que anotas el marcador de un partido en una pizarra bajo el título «Puntos». ¿Qué papel cumple ese espacio con nombre cuando lo llevamos a un programa?",
-  options: [
-    { id: "opt_01", text: "Es un espacio con nombre donde el programa guarda un dato que puede consultar y actualizar." },
-    { id: "opt_02", text: "Es una operación matemática que calcula el resultado final automáticamente." },
-    { id: "opt_03", text: "Es un texto fijo que aparece impreso en la pantalla durante todo el programa." },
-    { id: "opt_04", text: "Es una regla que impide cambiar el número una vez escrito." },
-  ],
+const CONFIRMATION: Feedback = { type: "CONFIRMATION", text: "Elegiste la opción que describe con mayor precisión el concepto." };
+const FALLBACK: Feedback = {
+  type: "FALLBACK",
+  text: "Tu elección no es correcta. Revisa qué pide la pregunta y considera cuál de las alternativas representa mejor el concepto estudiado.",
 };
 
-const CORRECT_OPTION = "opt_01";
+type MockQuestion = { question: Question; correctOptionId: string; feedbackByOption: Record<string, Feedback> };
+
+const questions: MockQuestion[] = [
+  {
+    question: {
+      id: "q_01",
+      statement:
+        "Imagina que anotas el marcador de un partido en una pizarra bajo el título «Puntos». ¿Qué papel cumple ese espacio con nombre cuando lo llevamos a un programa?",
+      options: [
+        { id: "opt_01", text: "Es un espacio con nombre donde el programa guarda un dato que puede consultar y actualizar." },
+        { id: "opt_02", text: "Es una operación matemática que calcula el resultado final automáticamente." },
+        { id: "opt_03", text: "Es un texto fijo que aparece impreso en la pantalla durante todo el programa." },
+        { id: "opt_04", text: "Es una regla que impide cambiar el número una vez escrito." },
+      ],
+    },
+    correctOptionId: "opt_01",
+    feedbackByOption: {
+      opt_01: CONFIRMATION,
+      opt_02: { type: "SOCRATIC", text: "Si solo fuera una operación, ¿dónde quedaría guardado el marcador mientras avanza el partido?" },
+      opt_03: { type: "SOCRATIC", text: "Si el marcador fuera un texto fijo, ¿qué pasaría cuando un equipo anote otra canasta?" },
+      opt_04: FALLBACK,
+    },
+  },
+  {
+    // Ejemplo de POST /advance en el contrato
+    question: {
+      id: "q_02",
+      statement: "¿Con qué valor inicial registrarías los goles antes del partido?",
+      options: [
+        { id: "opt_01", text: "1" },
+        { id: "opt_02", text: "0" },
+        { id: "opt_03", text: "10" },
+        { id: "opt_04", text: "−1" },
+      ],
+    },
+    correctOptionId: "opt_02",
+    feedbackByOption: { opt_01: FALLBACK, opt_02: CONFIRMATION, opt_03: FALLBACK, opt_04: FALLBACK },
+  },
+];
+
 const subjects: Subject[] = [{ id: "sub_01", name: "Programación" }];
 
 const topicsBySubject: Record<string, Topic[]> = {
   sub_01: [{ id: "topic_01", name: "Variables" }],
 };
 
-const feedbackByOption: Record<string, Feedback> = {
-  opt_01: { type: "CONFIRMATION", text: "Elegiste la opción que describe con mayor precisión el concepto." },
-  opt_02: { type: "SOCRATIC", text: "Si solo fuera una operación, ¿dónde quedaría guardado el marcador mientras avanza el partido?" },
-  opt_03: { type: "SOCRATIC", text: "Si el marcador fuera un texto fijo, ¿qué pasaría cuando un equipo anote otra canasta?" },
-  opt_04: {
-    type: "FALLBACK",
-    text: "Tu elección no es correcta. Revisa qué pide la pregunta y considera cuál de las alternativas representa mejor el concepto estudiado.",
-  },
-};
-
 function stateOf(sessionId: string): MockState {
   let state = sessions.get(sessionId);
   // Si se abre la URL directo (sin createSession), la preparación arranca ahora
   if (!state) {
-    state = { createdAt: Date.now(), answer: null, feedback: null };
+    state = newState();
     sessions.set(sessionId, state);
   }
   return state;
@@ -61,13 +102,29 @@ function buildSession(sessionId: string): Session {
     return { ...base, status: "PREPARING", scenario: null, progress: null, currentQuestion: null, answer: null, feedback: null, error: null };
   }
 
+  if (state.completed) {
+    return {
+      ...base,
+      status: "COMPLETED",
+      scenario,
+      progress: { currentQuestion: null, answeredQuestions: state.index + 1, totalQuestions: TOTAL_QUESTIONS },
+      currentQuestion: null,
+      answer: null,
+      feedback: null,
+      error: null,
+    };
+  }
+
+  const currentQuestion = questions[state.index].question;
+  const number = state.index + 1;
+
   if (state.answer && state.feedback) {
     return {
       ...base,
       status: "FEEDBACK_READY",
       scenario,
-      progress: { currentQuestion: 1, answeredQuestions: 1, totalQuestions: 6 },
-      currentQuestion: question,
+      progress: { currentQuestion: number, answeredQuestions: number, totalQuestions: TOTAL_QUESTIONS },
+      currentQuestion,
       answer: state.answer,
       feedback: state.feedback,
       error: null,
@@ -78,12 +135,26 @@ function buildSession(sessionId: string): Session {
     ...base,
     status: "AWAITING_ANSWER",
     scenario,
-    progress: { currentQuestion: 1, answeredQuestions: 0, totalQuestions: 6 },
-    currentQuestion: question,
+    progress: { currentQuestion: number, answeredQuestions: state.index, totalQuestions: TOTAL_QUESTIONS },
+    currentQuestion,
     answer: null,
     feedback: null,
     error: null,
   };
+}
+
+export async function getSubjects(): Promise<Subject[]> {
+  await wait(300);
+  return subjects;
+}
+
+export async function getTopics(subjectId: string): Promise<Topic[]> {
+  await wait(300);
+  const topics = topicsBySubject[subjectId];
+  if (!topics) {
+    throw new ApiError(404, "RESOURCE_NOT_FOUND", "El recurso solicitado no está disponible.");
+  }
+  return topics;
 }
 
 export async function createSession(subjectId: string, topicId: string): Promise<PreparingResponse> {
@@ -91,7 +162,7 @@ export async function createSession(subjectId: string, topicId: string): Promise
   void subjectId;
   void topicId;
   const sessionId = `ses_${Date.now()}`;
-  sessions.set(sessionId, { createdAt: Date.now(), answer: null, feedback: null });
+  sessions.set(sessionId, newState());
   return { sessionId, status: "PREPARING" };
 }
 
@@ -110,27 +181,43 @@ export async function submitAnswer(sessionId: string, questionId: string, option
   if (current.status !== "AWAITING_ANSWER" || current.currentQuestion.id !== questionId) {
     throw new ApiError(409, "INVALID_SESSION_STATE", "La operación no está permitida para la sesión en su estado actual.");
   }
+
+  const state = stateOf(sessionId);
+  const { correctOptionId, feedbackByOption } = questions[state.index];
   const feedback = feedbackByOption[optionId];
   if (!feedback) {
     throw new ApiError(400, "INVALID_REQUEST", "La solicitud contiene datos inválidos.");
   }
 
-  const state = stateOf(sessionId);
-  state.answer = { questionId, selectedOptionId: optionId, isCorrect: optionId === CORRECT_OPTION };
+  state.answer = { questionId, selectedOptionId: optionId, isCorrect: optionId === correctOptionId };
   state.feedback = feedback;
+  state.registered[questionId] = { answer: state.answer, feedback };
   return buildSession(sessionId);
 }
 
-export async function getSubjects(): Promise<Subject[]> {
+export async function advance(sessionId: string, questionId: string): Promise<Session> {
   await wait(300);
-  return subjects;
+  const current = buildSession(sessionId);
+
+  if (current.status !== "FEEDBACK_READY" || current.currentQuestion.id !== questionId) {
+    throw new ApiError(409, "INVALID_SESSION_STATE", "La operación no está permitida para la sesión en su estado actual.");
+  }
+
+  const state = stateOf(sessionId);
+  state.answer = null;
+  state.feedback = null;
+  // El mock solo tiene 2 preguntas: después de la última, la sesión termina
+  if (state.index + 1 < questions.length) state.index += 1;
+  else state.completed = true;
+  return buildSession(sessionId);
 }
 
-export async function getTopics(subjectId: string): Promise<Topic[]> {
+export async function getQuestionReview(sessionId: string, questionId: string): Promise<QuestionReview> {
   await wait(300);
-  const topics = topicsBySubject[subjectId];
-  if (!topics) {
+  const registered = stateOf(sessionId).registered[questionId];
+  const mockQuestion = questions.find((q) => q.question.id === questionId);
+  if (!registered || !mockQuestion) {
     throw new ApiError(404, "RESOURCE_NOT_FOUND", "El recurso solicitado no está disponible.");
   }
-  return topics;
+  return { question: mockQuestion.question, ...registered };
 }
