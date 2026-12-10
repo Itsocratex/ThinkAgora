@@ -6,7 +6,14 @@ import { QuestionCard } from "@/components/question/QuestionCard";
 import { WizardBar } from "@/components/question/WizardBar";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { getSession, submitAnswer, type Session } from "@/lib/api";
+import {
+  advance,
+  getQuestionReview,
+  getSession,
+  submitAnswer,
+  type QuestionReview,
+  type Session,
+} from "@/lib/api";
 import { use, useEffect, useState } from "react";
 import styles from "./SesionDialogo.module.css";
 
@@ -14,11 +21,18 @@ const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
 const LETTERS = ["A", "B", "C", "D"];
 
+// Pregunta ya superada en esta visita: su id y su número en el recorrido
+type Visited = { questionId: string; number: number };
+// Pregunta anterior abierta en modo revisión (solo lectura)
+type Reviewing = { position: number; number: number; data: QuestionReview };
+
 export function SesionDialogo({ params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = use(params);
   const [session, setSession] = useState<Session | null>(null);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [visited, setVisited] = useState<Visited[]>([]);
+  const [reviewing, setReviewing] = useState<Reviewing | null>(null);
 
   // Consulta cada 2 s mientras la sesión está en PREPARING (contrato de Alexis)
   useEffect(() => {
@@ -52,13 +66,61 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     }
   }
 
+  // Pasa a la siguiente pregunta (#76)
+  async function handleAdvance() {
+    if (session?.status !== "FEEDBACK_READY") return;
+    setSubmitting(true);
+    try {
+      const next = await advance(session.sessionId, session.currentQuestion.id);
+      setVisited((prev) => [
+        ...prev,
+        { questionId: session.currentQuestion.id, number: session.progress.currentQuestion },
+      ]);
+      setSelectedOptionId(null); // la pregunta nueva empieza sin selección
+      setSession(next);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  // Abre en modo revisión la pregunta que está en `position` dentro de `visited` (HU07)
+  async function openReview(position: number) {
+    const target = visited[position];
+    setSubmitting(true);
+    try {
+      const data = await getQuestionReview(sessionId, target.questionId);
+      setReviewing({ position, number: target.number, data });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handlePrevious() {
+    const position = reviewing ? reviewing.position - 1 : visited.length - 1;
+    if (position >= 0) openReview(position);
+  }
+
+  // En revisión, "Siguiente" recorre las ya respondidas hasta volver a la pregunta actual
+  function handleForward() {
+    if (!reviewing) return;
+    if (reviewing.position + 1 < visited.length) openReview(reviewing.position + 1);
+    else setReviewing(null);
+  }
+
   if (!session || session.status === "PREPARING") return <Spinner />;
 
   if (session.status === "AWAITING_ANSWER" || session.status === "FEEDBACK_READY") {
-    const { progress, currentQuestion } = session;
     const answered = session.status === "FEEDBACK_READY";
-    // Ya respondida: se muestra la opción que quedó registrada en el backend
-    const chosenId = answered ? session.answer.selectedOptionId : selectedOptionId;
+    const question = reviewing ? reviewing.data.question : session.currentQuestion;
+    const number = reviewing ? reviewing.number : session.progress.currentQuestion;
+
+    // Opción marcada: la registrada en el backend si ya se respondió; si no, la elegida ahora
+    let chosenId = selectedOptionId;
+    if (answered) chosenId = session.answer.selectedOptionId;
+    if (reviewing) chosenId = reviewing.data.answer.selectedOptionId;
+
+    const locked = Boolean(reviewing) || answered || submitting;
+    const canGoBack = !submitting && (reviewing ? reviewing.position > 0 : visited.length > 0);
 
     return (
       <div className={styles.dialog}>
@@ -66,9 +128,9 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
           <WizardBar steps={STEPS} current={0} />
           <QuestionCard
             tutorLabel="Tutor socrático · Fundamentos"
-            current={progress.currentQuestion}
-            total={progress.totalQuestions}
-            statement={currentQuestion.statement}
+            current={number}
+            total={session.progress.totalQuestions}
+            statement={question.statement}
           />
         </div>
 
@@ -79,34 +141,40 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
           </header>
 
           <div className={styles.options}>
-            {currentQuestion.options.map((option, i) => (
+            {question.options.map((option, i) => (
               <OptionCard
                 key={option.id}
                 letter={LETTERS[i]}
                 text={option.text}
                 selected={chosenId === option.id}
                 onSelect={() => setSelectedOptionId(option.id)}
-                disabled={answered || submitting}
+                disabled={locked}
               />
             ))}
           </div>
 
           <footer className={styles.answerActions}>
-            <Button variant="secondary" disabled iconLeft={<ArrowLeftIcon />}>
+            <Button variant="secondary" disabled={!canGoBack} onClick={handlePrevious} iconLeft={<ArrowLeftIcon />}>
               Anterior
             </Button>
-            <Button
-              disabled={!chosenId || answered || submitting}
-              onClick={handleSubmit}
-              iconRight={<ArrowRightIcon />}
-            >
-              Responder
-            </Button>
+            {reviewing || answered ? (
+              <Button
+                disabled={submitting}
+                onClick={reviewing ? handleForward : handleAdvance}
+                iconRight={<ArrowRightIcon />}
+              >
+                Siguiente
+              </Button>
+            ) : (
+              <Button disabled={!chosenId || submitting} onClick={handleSubmit} iconRight={<ArrowRightIcon />}>
+                Responder
+              </Button>
+            )}
           </footer>
         </section>
       </div>
     );
   }
 
-  return null; // La retroalimentación y ERROR vienen en otras tareas (HU05, #75)
+  return null; // La retroalimentación, COMPLETED y ERROR vienen en otras tareas (HU05, #75)
 }
