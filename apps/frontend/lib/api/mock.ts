@@ -9,6 +9,8 @@ const TOTAL_QUESTIONS = 6;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type MockState = {
+  subjectId: string;
+  topicId: string;
   createdAt: number;
   index: number; // posición de la pregunta activa en `questions`
   completed: boolean;
@@ -18,7 +20,9 @@ type MockState = {
 };
 const sessions = new Map<string, MockState>();
 
-const newState = (): MockState => ({
+const newState = (subjectId = "sub_01", topicId = "topic_01"): MockState => ({
+  subjectId,
+  topicId,
   createdAt: Date.now(),
   index: 0,
   completed: false,
@@ -102,7 +106,7 @@ function stateOf(sessionId: string): MockState {
 
 function buildSession(sessionId: string): Session {
   const state = stateOf(sessionId);
-  const base = { sessionId, subjectId: "sub_01", topicId: "topic_01", phase: "FUNDAMENTALS" as const };
+  const base = { sessionId, subjectId: state.subjectId, topicId: state.topicId, phase: "FUNDAMENTALS" as const };
 
   if (Date.now() - state.createdAt < PREPARING_MS) {
     return { ...base, status: "PREPARING", scenario: null, progress: null, currentQuestion: null, answer: null, feedback: null, error: null };
@@ -165,10 +169,8 @@ export async function getTopics(subjectId: string): Promise<Topic[]> {
 
 export async function createSession(subjectId: string, topicId: string): Promise<PreparingResponse> {
   await wait(300);
-  void subjectId;
-  void topicId;
   const sessionId = `ses_${Date.now()}`;
-  sessions.set(sessionId, newState());
+  sessions.set(sessionId, newState(subjectId, topicId));
   return { sessionId, status: "PREPARING" };
 }
 

@@ -80,3 +80,10 @@
   background: rgba(234, 220, 195, 0.5);
   font-weight: 700;
 }
+.active {
+  background: var(--nav-active);
+  font-weight: 700;
+  line-height: 20px;
+}
+/* Sesión: ícono de chat del mismo color que el texto */
+.sessionIcon { flex-shrink: 0; }
