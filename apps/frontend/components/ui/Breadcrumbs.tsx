@@ -10,7 +10,7 @@ export function Breadcrumbs({ items }: { items: Crumb[] }) {
         {items.map((item, i) => {
           const isLast = i === items.length - 1;
           return (
-            <li key={item.label} className={styles.item}>
+            <li key={`${i}-${item.label}`} className={styles.item}>
               {isLast ? (
                 <span aria-current="page" className={styles.current}>{item.label}</span>
               ) : item.href ? (

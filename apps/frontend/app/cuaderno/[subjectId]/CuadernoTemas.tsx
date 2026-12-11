@@ -8,6 +8,7 @@ import { TopicCard } from "@/components/notebook/TopicCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { createSession, getSubjects, getTopics, type Subject, type Topic } from "@/lib/api";
+import { getSesionesLocales, guardarSesionLocal, sesionesParaSidebar, type SesionLocal } from "@/lib/sesiones-locales";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import styles from "./CuadernoTemas.module.css";
@@ -21,6 +22,7 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
   const [subject, setSubject] = useState<Subject | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [creating, setCreating] = useState(false);
+  const [sesiones, setSesiones] = useState<SesionLocal[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -30,6 +32,7 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
       if (cancelled) return;
       setSubject(subjects.find((s) => s.id === subjectId) ?? null);
       setTopics(subjectTopics);
+      setSesiones(getSesionesLocales(subjectId));
     }
 
     load();
@@ -48,6 +51,7 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
     setCreating(true);
     try {
       const { sessionId } = await createSession(subjectId, selectedTopic.id);
+            guardarSesionLocal({ sessionId, subjectId, topicId: selectedTopic.id });
       router.push(`/sesion/${sessionId}`);
     } finally {
       setCreating(false);
@@ -61,7 +65,8 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
       sidebar={
         <Sidebar
           notebook={subject.name}
-          notebooksHref="#"
+          notebookHref={pathname}
+          sessions={sesionesParaSidebar(sesiones, topics)}
           selectedTopicId={selectedTopic?.id}
           topics={topics.map((t) => ({ id: t.id, label: t.name, href: topicHref(t.id) }))}
         />

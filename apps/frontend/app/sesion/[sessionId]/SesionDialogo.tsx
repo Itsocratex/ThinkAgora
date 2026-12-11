@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { use, useEffect, useState } from "react";
 import styles from "./SesionDialogo.module.css";
+import { SesionShell } from "./SesionShell";
 
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
@@ -125,59 +126,61 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     const canGoBack = !submitting && (reviewing ? reviewing.position > 0 : visited.length > 0);
 
     return (
-      <div className={styles.dialog}>
-        <div className={styles.top}>
-          <WizardBar steps={STEPS} current={0} />
-          <QuestionCard
-            tutorLabel="Tutor socrático · Fundamentos"
-            hint={INSTRUCCION_FUNDAMENTOS}
-            current={number}
-            total={session.progress.totalQuestions}
-            statement={question.statement}
-          />
-        </div>
-
-        <section className={styles.answer} aria-labelledby="elige-respuesta">
-          <header className={styles.answerHeader}>
-            <ChatIcon className={styles.chatIcon} />
-            <h3 id="elige-respuesta" className={styles.answerTitle}>Elige tu respuesta</h3>
-          </header>
-
-          <div className={styles.options}>
-            {question.options.map((option, i) => (
-              <OptionCard
-                key={option.id}
-                letter={LETTERS[i]}
-                text={option.text}
-                selected={chosenId === option.id}
-                onSelect={() => setSelectedOptionId(option.id)}
-                disabled={locked}
-              />
-            ))}
+      <SesionShell session={session}>
+        <div className={styles.dialog}>
+          <div className={styles.top}>
+            <WizardBar steps={STEPS} current={0} />
+            <QuestionCard
+              tutorLabel="Tutor socrático · Fundamentos"
+              hint={INSTRUCCION_FUNDAMENTOS}
+              current={number}
+              total={session.progress.totalQuestions}
+              statement={question.statement}
+            />
           </div>
 
-          <footer className={styles.answerActions}>
-            <Button variant="secondary" disabled={!canGoBack} onClick={handlePrevious} iconLeft={<ArrowLeftIcon />}>
-              Anterior
-            </Button>
-            {reviewing || answered ? (
-              <Button
-                disabled={submitting}
-                onClick={reviewing ? handleForward : handleAdvance}
-                iconRight={<ArrowRightIcon />}
-              >
-                Siguiente
+          <section className={styles.answer} aria-labelledby="elige-respuesta">
+            <header className={styles.answerHeader}>
+              <ChatIcon className={styles.chatIcon} />
+              <h3 id="elige-respuesta" className={styles.answerTitle}>Elige tu respuesta</h3>
+            </header>
+
+            <div className={styles.options}>
+              {question.options.map((option, i) => (
+                <OptionCard
+                  key={option.id}
+                  letter={LETTERS[i]}
+                  text={option.text}
+                  selected={chosenId === option.id}
+                  onSelect={() => setSelectedOptionId(option.id)}
+                  disabled={locked}
+                />
+              ))}
+            </div>
+
+            <footer className={styles.answerActions}>
+              <Button variant="secondary" disabled={!canGoBack} onClick={handlePrevious} iconLeft={<ArrowLeftIcon />}>
+                Anterior
               </Button>
-            ) : (
-              <Button disabled={!chosenId || submitting} onClick={handleSubmit} iconRight={<ArrowRightIcon />}>
-                Responder
-              </Button>
-            )}
-          </footer>
-        </section>
-      </div>
+              {reviewing || answered ? (
+                <Button
+                  disabled={submitting}
+                  onClick={reviewing ? handleForward : handleAdvance}
+                  iconRight={<ArrowRightIcon />}
+                >
+                  Siguiente
+                </Button>
+              ) : (
+                <Button disabled={!chosenId || submitting} onClick={handleSubmit} iconRight={<ArrowRightIcon />}>
+                  Responder
+                </Button>
+              )}
+            </footer>
+          </section>
+        </div>
+      </SesionShell>
     );
   }
 
-  return null; // La retroalimentación, COMPLETED y ERROR vienen en otras tareas (HU05, #75)
+  return <SesionShell session={session}>{null}</SesionShell>;
 }
