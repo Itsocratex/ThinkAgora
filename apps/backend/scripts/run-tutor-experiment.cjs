@@ -2,8 +2,6 @@ require('reflect-metadata');
 const { createHash } = require('node:crypto');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const { resolve } = require('node:path');
-const { NestFactory } = require('@nestjs/core');
-const { AppModule } = require('../dist/app.module.js');
 const { LlmBudget } = require('../dist/llm/llm-budget.js');
 const { LlmConfig } = require('../dist/llm/config/llm.config.js');
 const { LlmError } = require('../dist/llm/llm-error.js');
@@ -30,6 +28,10 @@ const tariff = {
 const fixture = 'experiments/fixtures/variables-fundamentos.md';
 const results = 'experiments/results/tutor-v1';
 
+// COMPLETED: every assertion passed. FAILED: a response (or input) was obtained but breaks an
+// experimental condition. ERROR: technical failure (provider, budget, invalid output, usage).
+const EXIT = { COMPLETED: 0, ERROR: 1, FAILED: 2 };
+
 class ExperimentInputError extends Error {}
 
 function estimateUsd(inputTokens, outputTokens) {
@@ -44,20 +46,55 @@ async function loadSource(path) {
   }
 }
 
-async function correctionFor(path, learningPathInput, fixtureHash) {
-  let prior;
-  try {
-    prior = JSON.parse(await readFile(path, 'utf8'));
-  } catch {
-    throw new ExperimentInputError('T04 requiere un JSON legible generado por T01, T02 o T03.');
-  }
-  const parsed = learningPathCandidateSchema.safeParse(prior.output);
-  if (prior.status !== 'COMPLETED' || prior.fixtureSha256 !== fixtureHash
+function validateConfiguredCounts(questions, input) {
+  const mismatches = questions
+    .map((question, index) => ({
+      questionId: question.id, index, expectedOptions: input.optionsPerQuestion, actualOptions: question.options.length,
+    }))
+    .filter(item => item.actualOptions !== item.expectedOptions);
+  return {
+    passed: questions.length === input.questionCount && mismatches.length === 0,
+    expected: { questionCount: input.questionCount, optionsPerQuestion: input.optionsPerQuestion },
+    actual: { questionCount: questions.length, optionsPerQuestion: questions.map(question => question.options.length) },
+    mismatches,
+  };
+}
+
+const targetKey = target => (target.scope === 'QUESTION' ? `QUESTION:${target.questionId}` : `FEEDBACK:${target.questionId}/${target.optionId}`);
+
+// The authorized targets come from the controlled defect / evaluation report, never from the response.
+function validateExactTarget(output, authorizedTargets) {
+  const expected = authorizedTargets.map(targetKey);
+  const actual = [
+    ...output.feedbackReplacements.map(item => `FEEDBACK:${item.questionId}/${item.optionId}`),
+    ...output.questionReplacements.map(item => `QUESTION:${item.id}`),
+  ];
+  const counts = new Map();
+  for (const key of actual) counts.set(key, (counts.get(key) ?? 0) + 1);
+  const missing = expected.filter(key => !counts.has(key));
+  const extra = [...counts.keys()].filter(key => !expected.includes(key));
+  const duplicates = [...counts].filter(([, count]) => count > 1).map(([key]) => key);
+  return {
+    exactTarget: missing.length === 0 && extra.length === 0 && duplicates.length === 0,
+    expected, actual, missing, extra, duplicates,
+  };
+}
+
+function validateBaseline(prior, learningPathInput, fixtureHash) {
+  const parsed = learningPathCandidateSchema.safeParse(prior?.output);
+  if (prior?.status !== 'COMPLETED' || prior.fixtureSha256 !== fixtureHash
       || !['T01', 'T02', 'T03'].includes(prior.scenario) || !parsed.success) {
     throw new ExperimentInputError('El JSON previo debe contener un recorrido del mismo material académico.');
   }
-
   const candidate = parsed.data;
+  const counts = validateConfiguredCounts(candidate.questions, learningPathInput);
+  const checks = [
+    { name: 'BASELINE_PROVENANCE', passed: true },
+    { name: 'BASELINE_SCHEMA', passed: true },
+    { name: 'BASELINE_CONFIGURED_COUNTS', passed: counts.passed, detail: counts },
+  ];
+  if (!counts.passed) return { inputValidation: { passed: false, checks }, correction: null };
+
   const question = candidate.questions[0];
   const correct = question.options.find(option => option.id === question.correctOptionId);
   const distractor = question.options.find(option => option.id !== question.correctOptionId);
@@ -65,40 +102,87 @@ async function correctionFor(path, learningPathInput, fixtureHash) {
   distractor.feedback = correct.text;
   const target = { scope: 'FEEDBACK', questionId: question.id, optionId: distractor.id };
   return {
-    mode: 'TARGETED',
-    learningPathInput,
-    candidate,
-    authorizedTargets: [target],
-    issues: [{
-      ...target,
-      criterion: 'indirectness',
-      reason: 'Defecto introducido para el experimento: el feedback repite la respuesta correcta.',
-      correctionInstruction: 'Sustituirlo por una pregunta indirecta relacionada con la posible confusión.',
-    }],
+    inputValidation: { passed: true, checks },
+    correction: {
+      mode: 'TARGETED',
+      learningPathInput,
+      candidate,
+      authorizedTargets: [target],
+      issues: [{
+        ...target,
+        criterion: 'indirectness',
+        reason: 'Defecto introducido para el experimento: el feedback repite la respuesta correcta.',
+        correctionInstruction: 'Sustituirlo por una pregunta indirecta relacionada con la posible confusión.',
+      }],
+    },
   };
 }
 
-function structuralResult(output, input, correction) {
-  if (correction) {
-    const [target] = correction.authorizedTargets;
-    const [replacement] = output.feedbackReplacements;
-    return {
-      schemaAccepted: true,
-      exactTarget: output.feedbackReplacements.length === 1 && output.questionReplacements.length === 0
-        && replacement?.questionId === target.questionId && replacement.optionId === target.optionId,
-    };
+async function correctionFor(path, learningPathInput, fixtureHash) {
+  let raw;
+  let prior;
+  try {
+    raw = await readFile(path, 'utf8');
+    prior = JSON.parse(raw);
+  } catch {
+    throw new ExperimentInputError('T04 requiere un JSON legible generado por T01, T02 o T03.');
   }
-  return {
-    schemaAccepted: true,
-    questionCount: output.questions.length,
-    optionsPerQuestion: output.questions.map(question => question.options.length),
-    configuredCountsMatch: output.questions.length === input.questionCount
-      && output.questions.every(question => question.options.length === input.optionsPerQuestion),
-  };
+  return { ...validateBaseline(prior, learningPathInput, fixtureHash), baseline: { path, sha256: createHash('sha256').update(raw).digest('hex') } };
 }
 
-async function main() {
-  const cli = process.argv.slice(2);
+// Evaluates every mandatory assertion of a received response. `schemaAccepted` alone is never success.
+function assess(output, input, correction) {
+  const failures = [];
+  const validation = { counts: null, target: null };
+  let structure;
+  if (correction) {
+    const replacements = output.questionReplacements.map(question => ({ ...question }));
+    const replacementCounts = {
+      passed: replacements.every(question => question.options.length === input.optionsPerQuestion),
+      expected: { optionsPerQuestion: input.optionsPerQuestion },
+      actual: { optionsPerQuestion: replacements.map(question => ({ questionId: question.id, options: question.options.length })) },
+    };
+    validation.counts = { baseline: validateConfiguredCounts(correction.candidate.questions, input), replacements: replacementCounts };
+    validation.target = validateExactTarget(output, correction.authorizedTargets);
+    const configuredCountsMatch = validation.counts.baseline.passed && replacementCounts.passed;
+    structure = { schemaAccepted: true, configuredCountsMatch, exactTarget: validation.target.exactTarget };
+    if (!configuredCountsMatch) failures.push({ reason: 'CONFIGURED_COUNTS_MISMATCH', detail: validation.counts });
+    if (!validation.target.exactTarget) failures.push({ reason: 'INEXACT_TARGET', detail: validation.target });
+  } else {
+    validation.counts = validateConfiguredCounts(output.questions, input);
+    structure = {
+      schemaAccepted: true,
+      questionCount: output.questions.length,
+      optionsPerQuestion: output.questions.map(question => question.options.length),
+      configuredCountsMatch: validation.counts.passed,
+    };
+    if (!validation.counts.passed) failures.push({ reason: 'CONFIGURED_COUNTS_MISMATCH', detail: validation.counts });
+  }
+  return { structure, validation, failures };
+}
+
+async function createTutorWithNest({ timeoutMs }) {
+  const { NestFactory } = require('@nestjs/core');
+  const { AppModule } = require('../dist/app.module.js');
+  // These settings apply to this process only. The application keeps its standard defaults.
+  Object.assign(process.env, {
+    LLM_TUTOR_MODEL: model,
+    LLM_TUTOR_MAX_OUTPUT_TOKENS: String(maxOutputTokens),
+    LLM_TUTOR_TIMEOUT_MS: String(timeoutMs),
+  });
+  const app = await NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false });
+  return { tutor: app.get(TutorAgent), close: () => app.close() };
+}
+
+const defaultDeps = {
+  resultsRoot: results,
+  apiKey: () => new LlmConfig().anthropicKey(),
+  createTutor: createTutorWithNest,
+};
+
+async function main(argv = process.argv.slice(2), overrides = {}) {
+  const deps = { ...defaultDeps, ...overrides };
+  const cli = argv;
   const captureDiagnostics = cli.includes('--diagnostics');
   const args = cli.filter(argument => argument !== '--run' && argument !== '--diagnostics');
   const [scenario, sourcePath = fixture, baselinePath] = args;
@@ -134,18 +218,17 @@ async function main() {
     return;
   }
 
-  const correction = scenario === 'T04'
-    ? await correctionFor(baselinePath ?? resolve(results, 'T01.json'), input.data, fixtureSha256)
-    : null;
-  // These settings apply to this process only. The application keeps its standard defaults.
-  Object.assign(process.env, {
-    LLM_TUTOR_MODEL: model,
-    LLM_TUTOR_MAX_OUTPUT_TOKENS: String(maxOutputTokens),
-    LLM_TUTOR_TIMEOUT_MS: String(timeoutMs),
-  });
-  const apiKey = new LlmConfig().anthropicKey();
+  let correction = null;
+  let baseline = null;
+  let inputValidation = { passed: true, checks: [{ name: 'LEARNING_PATH_INPUT_SCHEMA', passed: true }] };
+  if (scenario === 'T04') {
+    const prepared = await correctionFor(baselinePath ?? resolve(deps.resultsRoot, 'T01.json'), input.data, fixtureSha256);
+    ({ correction, baseline, inputValidation } = prepared);
+  }
+
+  const apiKey = deps.apiKey();
   const attempts = captureDiagnostics ? [] : undefined;
-  const resultDirectory = captureDiagnostics ? resolve(results, 'diagnostics') : results;
+  const resultDirectory = captureDiagnostics ? resolve(deps.resultsRoot, 'diagnostics') : deps.resultsRoot;
   const serialize = (value) => JSON.stringify(value, (_key, item) => typeof item === 'string'
     ? item.replaceAll(apiKey, '[REDACTED]').replace(/sk-ant-[a-zA-Z0-9_-]{8,}/g, '[REDACTED]')
     : item, 2);
@@ -160,43 +243,86 @@ async function main() {
     throw error;
   }
 
-  let app;
+  let session;
   let budget;
   let outcome;
   try {
-    app = await NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false });
-    const tutor = app.get(TutorAgent);
-    // Reuse the same budget implementation with the time limit of this isolated experiment.
-    budget = new LlmBudget(execution);
-    const output = correction
-      ? await tutor.correctLearningPath(correction, budget, attempts)
-      : await tutor.generateLearningPath(input.data, budget, attempts);
-    outcome = { status: 'COMPLETED', output, structure: structuralResult(output, input.data, correction) };
+    if (!inputValidation.passed) {
+      outcome = {
+        status: 'FAILED',
+        output: null,
+        providerCalls: 0,
+        structure: { schemaAccepted: false, configuredCountsMatch: false, exactTarget: false },
+        validation: {},
+        failure: {
+          stage: 'INPUT_VALIDATION',
+          reasons: ['BASELINE_COUNTS_MISMATCH'],
+          detail: inputValidation.checks.filter(check => !check.passed),
+        },
+      };
+    } else {
+      session = await deps.createTutor({ timeoutMs });
+      // Reuse the same budget implementation with the time limit of this isolated experiment.
+      budget = new LlmBudget(execution);
+      const output = correction
+        ? await session.tutor.correctLearningPath(correction, budget, attempts)
+        : await session.tutor.generateLearningPath(input.data, budget, attempts);
+      const { structure, validation, failures } = assess(output, input.data, correction);
+      outcome = {
+        status: failures.length ? 'FAILED' : 'COMPLETED',
+        output,
+        structure,
+        validation,
+        failure: failures.length
+          ? { stage: 'ASSERTIONS', reasons: failures.map(item => item.reason), detail: failures }
+          : null,
+      };
+    }
   } catch (error) {
-    outcome = { status: 'ERROR', errorCode: error instanceof LlmError ? error.code : 'UNEXPECTED_ERROR' };
-    process.exitCode = 1;
+    const errorCode = error instanceof LlmError ? error.code : 'UNEXPECTED_ERROR';
+    outcome = { status: 'ERROR', errorCode, failure: { stage: 'EXECUTION', reasons: [errorCode] } };
   } finally {
     const metrics = budget?.snapshot() ?? null;
     await writeFile(resultPath, serialize({
       ...record,
       ...outcome,
       finishedAt: new Date().toISOString(),
+      inputValidation,
       metrics,
       estimatedReportedCostUsd: metrics && metrics.attemptsWithoutUsage < metrics.calls + metrics.retries
         ? estimateUsd(metrics.inputTokens, metrics.outputTokens)
         : null,
       controlledDefect: correction?.issues[0] ?? null,
+      authorizedTargets: correction?.authorizedTargets ?? null,
+      reproduction: {
+        argv,
+        sourcePath,
+        baselinePath: baseline?.path ?? null,
+        baselineSha256: baseline?.sha256 ?? null,
+      },
       pedagogicalReview: 'PENDING_HUMAN_REVIEW',
       diagnostics: attempts ? { version: 1, attempts } : undefined,
     }) + '\n');
-    await app?.close();
+    await session?.close();
     console.log(`${scenario}: ${outcome.status}. Evidencia: ${resultPath}`);
+  }
+  // The artifact is written before the exit code is set; process.exit is never called.
+  process.exitCode = EXIT[outcome.status];
+}
+
+async function runCli(argv = process.argv.slice(2), overrides = {}) {
+  try {
+    await main(argv, overrides);
+  } catch (error) {
+    console.error(error instanceof ExperimentInputError || error instanceof LlmError
+      ? error.message
+      : 'El experimento no pudo completarse. Revisa el directorio de resultados.');
+    process.exitCode = EXIT.ERROR;
   }
 }
 
-main().catch(error => {
-  console.error(error instanceof ExperimentInputError || error instanceof LlmError
-    ? error.message
-    : 'El experimento no pudo completarse. Revisa el directorio de resultados.');
-  process.exitCode = 1;
-});
+if (require.main === module) runCli();
+
+module.exports = {
+  EXIT, ExperimentInputError, main, runCli, validateBaseline, validateConfiguredCounts, validateExactTarget,
+};
