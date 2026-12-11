@@ -60,23 +60,44 @@ function validateConfiguredCounts(questions, input) {
   };
 }
 
-const targetKey = target => (target.scope === 'QUESTION' ? `QUESTION:${target.questionId}` : `FEEDBACK:${target.questionId}/${target.optionId}`);
+const targetKey = target => (target.scope === 'QUESTION'
+  ? JSON.stringify(['QUESTION', target.questionId])
+  : JSON.stringify(['FEEDBACK', target.questionId, target.optionId]));
+
+const targetLabel = target => (target.scope === 'QUESTION'
+  ? `QUESTION:${target.questionId}`
+  : `FEEDBACK:${target.questionId}/${target.optionId}`);
 
 // The authorized targets come from the controlled defect / evaluation report, never from the response.
 function validateExactTarget(output, authorizedTargets) {
-  const expected = authorizedTargets.map(targetKey);
-  const actual = [
-    ...output.feedbackReplacements.map(item => `FEEDBACK:${item.questionId}/${item.optionId}`),
-    ...output.questionReplacements.map(item => `QUESTION:${item.id}`),
+  const expectedEntries = authorizedTargets.map(target => ({
+    key: targetKey(target),
+    label: targetLabel(target),
+  }));
+  const expectedKeys = new Set(expectedEntries.map(entry => entry.key));
+  const actualEntries = [
+    ...output.feedbackReplacements.map(item => ({
+      key: JSON.stringify(['FEEDBACK', item.questionId, item.optionId]),
+      label: `FEEDBACK:${item.questionId}/${item.optionId}`,
+    })),
+    ...output.questionReplacements.map(item => ({
+      key: JSON.stringify(['QUESTION', item.id]),
+      label: `QUESTION:${item.id}`,
+    })),
   ];
   const counts = new Map();
-  for (const key of actual) counts.set(key, (counts.get(key) ?? 0) + 1);
-  const missing = expected.filter(key => !counts.has(key));
-  const extra = [...counts.keys()].filter(key => !expected.includes(key));
-  const duplicates = [...counts].filter(([, count]) => count > 1).map(([key]) => key);
+  for (const entry of actualEntries) {
+    const current = counts.get(entry.key);
+    counts.set(entry.key, { label: entry.label, count: (current?.count ?? 0) + 1 });
+  }
+  const missing = expectedEntries.filter(entry => !counts.has(entry.key)).map(entry => entry.label);
+  const extra = [...counts.entries()].filter(([key]) => !expectedKeys.has(key)).map(([, { label }]) => label);
+  const duplicates = [...counts.values()].filter(({ count }) => count > 1).map(({ label }) => label);
   return {
     exactTarget: missing.length === 0 && extra.length === 0 && duplicates.length === 0,
-    expected, actual, missing, extra, duplicates,
+    expected: expectedEntries.map(entry => entry.label),
+    actual: actualEntries.map(entry => entry.label),
+    missing, extra, duplicates,
   };
 }
 

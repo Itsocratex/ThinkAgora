@@ -249,6 +249,27 @@ test('validateExactTarget derives the verdict from the authorized targets only',
   assert.equal(runner.validateExactTarget(replaced, question).exactTarget, true);
 });
 
+test('T04 rejects slash collision between questionId and optionId: ("Q/1", "B") vs ("Q", "1/B")', (context) => {
+  const candidate = makeCandidate();
+  candidate.questions[0].id = 'Q/1';
+  const baseline = baselineOf(candidate);
+  const response = correctionOutput([feedbackReplacement('Q', '1/B')]);
+
+  const direct = runner.validateExactTarget(response, [{ scope: 'FEEDBACK', questionId: 'Q/1', optionId: 'B' }]);
+  assert.equal(direct.exactTarget, false);
+  assert.equal(direct.missing.length, 1);
+  assert.equal(direct.extra.length, 1);
+
+  const { exitCode, result } = execute(context, { scenario: 'T04', response, baseline });
+  assert.equal(exitCode, runner.EXIT.FAILED);
+  assert.equal(result.status, 'FAILED');
+  assert.equal(result.structure.schemaAccepted, true);
+  assert.equal(result.structure.exactTarget, false);
+  assert.deepEqual(result.authorizedTargets, [{ scope: 'FEEDBACK', questionId: 'Q/1', optionId: 'B' }]);
+  assert.deepEqual(result.output, response);
+  assert.ok(result.failure.reasons.includes('INEXACT_TARGET'));
+});
+
 test('validateConfiguredCounts reports expected and actual quantities', () => {
   const input = { questionCount: 6, optionsPerQuestion: 4 };
   assert.equal(runner.validateConfiguredCounts(makeCandidate().questions, input).passed, true);
