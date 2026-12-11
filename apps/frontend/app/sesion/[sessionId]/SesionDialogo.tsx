@@ -131,9 +131,9 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
           <QuestionCard
             tutorLabel="Tutor socrático · Fundamentos"
             hint={INSTRUCCION_FUNDAMENTOS}
-            current={progress.currentQuestion}
-            total={progress.totalQuestions}
-            statement={currentQuestion.statement}
+            current={number}
+            total={session.progress.totalQuestions}
+            statement={question.statement}
           />
         </div>
 
