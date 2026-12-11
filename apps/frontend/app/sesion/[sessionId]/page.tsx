@@ -14,6 +14,7 @@ const topics = [
 export default function SesionPage({ params }: PageProps<"/sesion/[sessionId]">) {
   return (
     <AppShell
+      fullBleed
       sidebar={<Sidebar notebook="Programación" notebooksHref="#" selectedTopicId="variables" topics={topics} />}
       topBar={
         <TopBar

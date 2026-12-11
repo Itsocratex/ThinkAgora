@@ -54,3 +54,7 @@
   backdrop-filter: blur(8px);
   border-top: 1.44px solid var(--border-default);
 }
+/* El contenido ocupa el alto libre: la barra de acciones queda al fondo de la pantalla */
+.content {
+  flex: 1;
+}

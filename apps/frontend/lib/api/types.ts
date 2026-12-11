@@ -10,6 +10,7 @@ export type Answer = { questionId: string; selectedOptionId: string; isCorrect: 
 export type FeedbackType = "CONFIRMATION" | "SOCRATIC" | "FALLBACK";
 export type Feedback = { type: FeedbackType; text: string };
 
+
 export type SessionError = {
   code: string;
   message: string;
@@ -57,7 +58,8 @@ export type SessionCompleted = SessionBase & {
 
 export type Session = SessionPreparing | SessionAwaiting | SessionFeedbackReady | SessionFailed | SessionCompleted;
 export type Subject = { id: string; name: string };
-export type Topic = { id: string; name: string };
+// description: está en Figma pero aún no en el contrato
+export type Topic = { id: string; name: string; description?: string };
 export type QuestionReview = { question: Question; answer: Answer; feedback: Feedback };
 
 export type PreparingResponse = { sessionId: string; status: "PREPARING" };

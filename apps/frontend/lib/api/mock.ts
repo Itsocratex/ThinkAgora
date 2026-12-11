@@ -80,8 +80,14 @@ const questions: MockQuestion[] = [
 
 const subjects: Subject[] = [{ id: "sub_01", name: "Programación" }];
 
+// Temas del frame "Elegir tema" de Figma (el contenido de la sesión es solo de Variables)
 const topicsBySubject: Record<string, Topic[]> = {
-  sub_01: [{ id: "topic_01", name: "Variables" }],
+  sub_01: [
+    { id: "topic_01", name: "Variables", description: "¿Cómo guarda y actualiza un programa un dato que cambia mientras se ejecuta?" },
+    { id: "topic_02", name: "Condicionales", description: "¿Cómo decide un programa qué camino tomar según una condición lógica?" },
+    { id: "topic_03", name: "Bucles e interacción", description: "¿Cómo repite un programa un bloque de instrucciones sin duplicar código?" },
+    { id: "topic_04", name: "Funciones y parámetros", description: "¿Cómo organizamos instrucciones reutilizables que reciben datos y devuelven un resultado?" },
+  ],
 };
 
 function stateOf(sessionId: string): MockState {
