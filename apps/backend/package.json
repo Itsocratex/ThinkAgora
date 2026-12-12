@@ -7,7 +7,8 @@
     "start": "node dist/main.js",
     "start:dev": "tsc-watch -p tsconfig.json --onSuccess \"node dist/main.js\"",
     "test": "npm run build && node --test",
-    "test:claude": "npm run build && node --env-file-if-exists=.env scripts/verify-claude.cjs"
+    "test:claude": "npm run build && node --env-file-if-exists=.env scripts/verify-claude.cjs",
+    "experiment:tutor": "npm run build && node --env-file-if-exists=.env scripts/run-tutor-experiment.cjs"
   },
   "dependencies": {
     "@langchain/anthropic": "1.6.8",

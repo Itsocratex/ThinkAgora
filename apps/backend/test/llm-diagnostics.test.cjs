@@ -1,0 +1,160 @@
+require('reflect-metadata');
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { Logger } = require('@nestjs/common');
+const { z } = require('zod');
+const { LlmConfig } = require('../dist/llm/config/llm.config.js');
+const { LlmService } = require('../dist/llm/llm.service.js');
+const { LangChainAdapter } = require('../dist/llm/adapters/langchain.adapter.js');
+
+const apiKey = 'sk-ant-fixture-private';
+const model = 'claude-diagnostics-fixture';
+const request = {
+  agent: 'tutor',
+  promptVersion: 'diagnostics-fixture',
+  messages: [{ role: 'user', content: 'academic-contents-in-request' }],
+  schema: z.strictObject({ answers: z.array(z.strictObject({ value: z.number() })) }),
+};
+
+function reply(content, stopReason = 'tool_use') {
+  return Response.json({
+    id: 'msg_diagnostics',
+    type: 'message',
+    role: 'assistant',
+    model,
+    content,
+    stop_reason: stopReason,
+    stop_sequence: null,
+    stop_details: null,
+    usage: { input_tokens: 21, output_tokens: 13 },
+  }, { headers: { 'request-id': 'req_diagnostics', authorization: 'never-capture-this-header' } });
+}
+
+const tool = value => [{ id: 'toolu_diagnostics', name: 'structured_response', type: 'tool_use', input: { answers: [{ value }] } }];
+
+function setup(context, respond, timeoutMs = 800) {
+  const config = new LlmConfig({
+    ANTHROPIC_API_KEY: apiKey,
+    LLM_TUTOR_MODEL: model,
+    LLM_TUTOR_MAX_OUTPUT_TOKENS: '100',
+    LLM_TUTOR_TIMEOUT_MS: String(timeoutMs),
+    LLM_EXECUTION_MAX_TOKENS: '1000',
+  });
+  const fetch = context.mock.method(globalThis, 'fetch', respond);
+  const logs = [];
+  context.mock.method(Logger.prototype, 'log', entry => logs.push(entry));
+  const llm = new LlmService(new LangChainAdapter(config), config);
+  return { llm, budget: llm.createBudget(), diagnostics: [], fetch, logs };
+}
+
+test('an experimental valid output retains wire metadata, method and measured usage without logging the body', async (context) => {
+  const f = setup(context, async () => reply(tool(7)));
+  assert.deepEqual(await f.llm.generateStructured(request, f.budget, f.diagnostics), { answers: [{ value: 7 }] });
+  assert.equal(f.fetch.mock.callCount(), 1);
+  const [attempt] = f.diagnostics;
+  assert.equal(attempt.outcome, 'OK');
+  assert.equal(attempt.model, model);
+  assert.equal(attempt.configuredModel, model);
+  assert.equal(attempt.timeoutMs, 800);
+  assert.equal(attempt.maxOutputTokens, 100);
+  assert.ok(attempt.latencyMs >= 0);
+  assert.equal(attempt.retry, false);
+  assert.deepEqual(attempt.provider.structuredOutput,
+    { method: 'functionCalling', toolName: 'structured_response', includeRaw: true });
+  assert.equal(attempt.provider.completion.stopReason, 'tool_use');
+  assert.equal(attempt.provider.completion.messageId, 'msg_diagnostics');
+  assert.equal(attempt.provider.completion.stopSequence, null);
+  assert.equal(attempt.provider.http.requestId, 'req_diagnostics');
+  assert.deepEqual(JSON.parse(attempt.provider.http.bodyText).content, tool(7));
+  assert.deepEqual(attempt.usage, {
+    status: 'MEASURED', measured: { inputTokens: 21, outputTokens: 13 }, reservedOutputTokens: 100, accountedTokens: 34,
+  });
+  assert.doesNotMatch(JSON.stringify({ logs: f.logs, evidence: f.diagnostics }),
+    /academic-contents-in-request|never-capture-this-header/);
+  assert.doesNotMatch(JSON.stringify(f.logs), /"answers"|bodyText|req_diagnostics/);
+});
+
+test('Zod mismatch records its path, code and message and makes no technical retry', async (context) => {
+  const f = setup(context, async () => reply(tool(apiKey)));
+  await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'INVALID_OUTPUT', retryable: false });
+  assert.equal(f.fetch.mock.callCount(), 1);
+  assert.equal(f.budget.snapshot().retries, 0);
+  const [attempt] = f.diagnostics;
+  assert.equal(attempt.failure.stage, 'zod');
+  assert.equal(attempt.failure.reason, 'SCHEMA_MISMATCH');
+  assert.deepEqual(attempt.failure.issues.map(({ path, code }) => ({ path, code })), [
+    { path: ['answers', 0, 'value'], code: 'invalid_type' },
+  ]);
+  assert.match(attempt.failure.issues[0].message, /number/);
+  assert.equal(attempt.provider.completion.stopReason, 'tool_use');
+  assert.match(attempt.provider.http.bodyText, /\[REDACTED\]/);
+  assert.doesNotMatch(JSON.stringify(f.diagnostics), /sk-ant-fixture-private/);
+  assert.equal(attempt.usage.status, 'MEASURED');
+});
+
+test('a max_tokens stop retains the original body and is classified before parsing or Zod', async (context) => {
+  const f = setup(context, async () => reply([{ type: 'text', text: 'respuesta incompleta' }], 'max_tokens'));
+  await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'INVALID_OUTPUT' });
+  const [attempt] = f.diagnostics;
+  assert.deepEqual(attempt.failure, { stage: 'completion', reason: 'max_tokens' });
+  assert.equal(attempt.provider.completion.stopReason, 'max_tokens');
+  assert.match(attempt.provider.http.bodyText, /respuesta incompleta/);
+  assert.equal(f.fetch.mock.callCount(), 1);
+});
+
+test('a missing tool call is a parsing failure even when includeRaw swallows the parser exception', async (context) => {
+  const f = setup(context, async () => reply([{ type: 'text', text: 'sin llamada de herramienta' }], 'end_turn'));
+  await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'INVALID_OUTPUT' });
+  assert.deepEqual(f.diagnostics[0].failure, { stage: 'parsing', reason: 'NO_TOOL_CALL' });
+  assert.equal(f.diagnostics[0].provider.completion.stopReason, 'end_turn');
+  assert.match(f.diagnostics[0].provider.http.bodyText, /sin llamada/);
+  assert.equal(f.fetch.mock.callCount(), 1);
+});
+
+test('malformed successful HTTP JSON is distinguished from a provider rejection', async (context) => {
+  const f = setup(context, async () => new Response('{"content":', {
+    headers: { 'content-type': 'application/json', 'request-id': 'req_malformed' },
+  }));
+  await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'PROVIDER' });
+  assert.deepEqual(f.diagnostics[0].failure, { stage: 'parsing', reason: 'INVALID_HTTP_JSON' });
+  assert.equal(f.diagnostics[0].provider.http.bodyText, '{"content":');
+  assert.equal(f.fetch.mock.callCount(), 1);
+});
+
+test('a provider rejection retains HTTP status without being classified as parsing or Zod', async (context) => {
+  const f = setup(context, async () => Response.json({
+    type: 'error', error: { type: 'authentication_error', message: 'invalid API key' },
+  }, { status: 401 }));
+  await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'AUTHENTICATION' });
+  const [attempt] = f.diagnostics;
+  assert.deepEqual(attempt.failure, { stage: 'provider', reason: 'AUTHENTICATION' });
+  assert.equal(attempt.provider.http.status, 401);
+  assert.equal(attempt.provider.completion, undefined);
+  assert.equal(attempt.usage.status, 'UNKNOWN');
+  assert.equal(f.fetch.mock.callCount(), 1);
+});
+
+test('no response on either timeout leaves usage unknown and records reserves distinctly', async (context) => {
+  const f = setup(context, async () => new Promise(() => {}), 25);
+  await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'TIMEOUT' });
+  assert.equal(f.fetch.mock.callCount(), 2);
+  assert.equal(f.budget.snapshot().retries, 1);
+  assert.deepEqual(f.diagnostics.map(attempt => attempt.retry), [false, true]);
+  for (const attempt of f.diagnostics) {
+    assert.deepEqual(attempt.failure, { stage: 'provider', reason: 'TIMEOUT' });
+    assert.equal(attempt.provider.http, undefined);
+    assert.deepEqual(attempt.usage, {
+      status: 'UNKNOWN', measured: null, reservedOutputTokens: 100, accountedTokens: 100,
+    });
+  }
+});
+
+test('without opt-in the SDK response body is never copied for diagnostics', async (context) => {
+  const f = setup(context, async () => {
+    const response = reply(tool(7));
+    context.mock.method(response, 'clone', () => { throw new Error('diagnostic clone'); });
+    return response;
+  });
+  assert.deepEqual(await f.llm.generateStructured(request, f.budget), { answers: [{ value: 7 }] });
+  assert.deepEqual(f.diagnostics, []);
+});

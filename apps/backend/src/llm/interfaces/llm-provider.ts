@@ -1,4 +1,5 @@
 import type { ZodType } from 'zod';
+import type { LlmProviderDiagnostics } from '../llm-diagnostics';
 
 export const LLM_PROVIDER = Symbol('LLM_PROVIDER');
 
@@ -14,6 +15,7 @@ export interface LlmRequest<T> {
   promptVersion: string;
   messages: readonly LlmMessage[];
   schema: ZodType<T>;
+  normalizeOutput?: (output: unknown) => unknown;
 }
 
 export interface LlmUsage {
@@ -36,6 +38,7 @@ export interface LlmProvider {
       maxOutputTokens: number;
       timeoutMs: number;
       signal: AbortSignal;
+      diagnostics?: LlmProviderDiagnostics;
     },
   ): Promise<LlmProviderResponse>;
 }
