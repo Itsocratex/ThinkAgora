@@ -48,15 +48,58 @@ export const learningPathCandidateSchema = z.strictObject({
 
 export const RUBRIC_VERSION = 'D11.5-v1';
 
-const questionCriterion = z.enum([
-  'academicFidelity', 'conceptualAlignment', 'reflection', 'clarity', 'uniqueCorrectAnswer',
-  'distractorQuality', 'indirectness', 'narrativeConsistency',
-]);
-const feedbackCriterion = z.enum([
-  'relevance', 'academicFidelity', 'indirectness', 'usefulness', 'clarity', 'diagnosticPrudence',
-]);
-const globalCriterion = z.enum(['coverage', 'progression', 'coherence']);
-const binaryCheck = z.union([z.literal(0), z.literal(1)]);
+export const QUESTION_CRITERIA = [
+  'academicFidelity',
+  'conceptualAlignment',
+  'reflection',
+  'clarity',
+  'uniqueCorrectAnswer',
+  'distractorQuality',
+  'indirectness',
+  'narrativeConsistency',
+] as const;
+
+export const FEEDBACK_CRITERIA = [
+  'relevance',
+  'academicFidelity',
+  'indirectness',
+  'usefulness',
+  'clarity',
+  'diagnosticPrudence',
+] as const;
+
+export const GLOBAL_CRITERIA = ['coverage', 'progression', 'coherence'] as const;
+
+const questionCriterion = z.enum(QUESTION_CRITERIA);
+const feedbackCriterion = z.enum(FEEDBACK_CRITERIA);
+const globalCriterion = z.enum(GLOBAL_CRITERIA);
+const binaryCheck = z.literal([0, 1]);
+
+export const questionCriteriaSchema = z.strictObject({
+  academicFidelity: binaryCheck,
+  conceptualAlignment: binaryCheck,
+  reflection: binaryCheck,
+  clarity: binaryCheck,
+  uniqueCorrectAnswer: binaryCheck,
+  distractorQuality: binaryCheck,
+  indirectness: binaryCheck,
+  narrativeConsistency: binaryCheck,
+});
+
+export const feedbackCriteriaSchema = z.strictObject({
+  relevance: binaryCheck,
+  academicFidelity: binaryCheck,
+  indirectness: binaryCheck,
+  usefulness: binaryCheck,
+  clarity: binaryCheck,
+  diagnosticPrudence: binaryCheck,
+});
+
+export const globalCriteriaSchema = z.strictObject({
+  coverage: binaryCheck,
+  progression: binaryCheck,
+  coherence: binaryCheck,
+});
 
 const targetSchema = z.discriminatedUnion('scope', [
   z.strictObject({ scope: z.literal('QUESTION'), questionId: text }),
@@ -75,18 +118,23 @@ const issueSchema = z.discriminatedUnion('scope', [
   }),
 ]);
 
+export const evaluationInputSchema = z.strictObject({
+  learningPathInput: learningPathInputSchema,
+  candidate: learningPathCandidateSchema,
+});
+
 export const evaluationResultSchema = z.strictObject({
   rubricVersion: z.literal(RUBRIC_VERSION),
   questionChecks: z.array(z.strictObject({
     questionId: text,
-    criteria: z.record(questionCriterion, binaryCheck),
+    criteria: questionCriteriaSchema,
   })).min(1),
   feedbackChecks: z.array(z.strictObject({
     questionId: text,
     optionId: text,
-    criteria: z.record(feedbackCriterion, binaryCheck),
+    criteria: feedbackCriteriaSchema,
   })).min(1),
-  globalChecks: z.record(globalCriterion, binaryCheck),
+  globalChecks: globalCriteriaSchema,
   issues: z.array(issueSchema),
   suggestions: z.array(text),
 });
@@ -103,6 +151,10 @@ export const targetedCorrectionOutputSchema = z.strictObject({
 
 export type LearningPathInput = z.infer<typeof learningPathInputSchema>;
 export type LearningPathCandidate = z.infer<typeof learningPathCandidateSchema>;
+export type EvaluationInput = z.infer<typeof evaluationInputSchema>;
+export type QuestionCriterion = (typeof QUESTION_CRITERIA)[number];
+export type FeedbackCriterion = (typeof FEEDBACK_CRITERIA)[number];
+export type GlobalCriterion = (typeof GLOBAL_CRITERIA)[number];
 export type EvaluationResult = z.infer<typeof evaluationResultSchema>;
 export type EvaluationIssue = z.infer<typeof issueSchema>;
 export type FeedbackIssue = Extract<EvaluationIssue, { scope: 'FEEDBACK' }>;
