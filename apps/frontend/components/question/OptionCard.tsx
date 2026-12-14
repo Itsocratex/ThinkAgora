@@ -7,18 +7,26 @@ type OptionCardProps = {
   selected: boolean;
   onSelect: () => void;
   disabled?: boolean;
+  submitted?: boolean; // la opción enviada (CA-05.2)
+  incorrect?: boolean; // enviada y equivocada: fondo terracota (Figma)
 };
 
-export function OptionCard({ letter, text, selected, onSelect, disabled }: OptionCardProps) {
+const cx = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(" ");
+
+export function OptionCard({ letter, text, selected, onSelect, disabled, submitted, incorrect }: OptionCardProps) {
   return (
     <SelectableCard
       selected={selected}
       onClick={onSelect}
       disabled={disabled}
-      className={styles.option}
+      className={cx(styles.option, incorrect && styles.incorrect)}
     >
       <span className={styles.badge}>{letter}</span>
-      <span className={styles.text}>{text}</span>
+      <span className={styles.text}>
+        {text}
+        {/* Texto solo para lectores de pantalla: qué opción se envió (CA-05.2) */}
+        {submitted && <span className="sr-only"> (tu respuesta{incorrect ? ", incorrecta" : ", correcta"})</span>}
+      </span>
     </SelectableCard>
   );
 }
