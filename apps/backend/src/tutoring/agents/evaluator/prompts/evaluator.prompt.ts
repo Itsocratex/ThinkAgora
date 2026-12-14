@@ -27,8 +27,8 @@ Evalúa los 8 criterios obligatorios:
 - clarity: enunciado y alternativas claros, precisos y sin ambigüedad.
 - uniqueCorrectAnswer: existe una única opción defendible como correcta.
 - distractorQuality: distractores plausibles que reflejan confusiones razonables.
-- indirectness: la pregunta y sus opciones no adelantan pistas lingüísticas ni revelan la solución.
-- narrativeConsistency: la narrativa contextualiza sin distorsionar el concepto académico.
+- indirectness: la pregunta y sus opciones no adelantan pistas lingüísticas ni revelan la solución, y la distribución de las respuestas correctas a lo largo del recorrido no presenta concentraciones evidentes, repeticiones notorias ni secuencias predecibles que permitan anticipar respuestas por posición sin razonar sobre el contenido. No impongas una distribución matemática rígida ni cuotas exactas por letra; no penalices coincidencias razonables ni repeticiones parciales que no formen un patrón claramente explotable.
+- narrativeConsistency: exige ambas condiciones obligatorias: (a) la narrativa utiliza de forma semántica y funcional el tema narrativo solicitado en <narrative_theme>, integrado coherentemente en el escenario y en las preguntas (no basta una mención superficial ni un escenario ajeno al tema, y no debe reducirse a una búsqueda literal de palabras clave); y (b) las correspondencias entre los elementos narrativos y los conceptos académicos son válidas y no distorsionan el contenido.
 
 2. Evaluación de feedback por distractor (feedbackChecks):
 Incluye exactamente un registro por cada opción incorrecta de cada pregunta, conservando questionId y optionId exactos.

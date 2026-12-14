@@ -143,6 +143,12 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
   assert.equal(user.role, 'user');
   assert.match(system.content, /D11\.5-v1/);
   assert.match(system.content, /narrativeConsistency/);
+  assert.match(system.content, /<narrative_theme>/);
+  assert.match(system.content, /mención superficial/);
+  assert.match(system.content, /búsqueda literal de palabras clave/);
+  assert.match(system.content, /concentraciones evidentes/);
+  assert.match(system.content, /secuencias predecibles/);
+  assert.match(system.content, /distribución matemática rígida/);
   assert.match(system.content, /diagnosticPrudence/);
   assert.match(system.content, /suggestions/);
   assert.match(system.content, /omite completamente la propiedad targets/);
@@ -484,6 +490,282 @@ test('H-03: prevalidation rejects invalid inputs before calling LlmService witho
       assert.equal(budget.snapshot().calls, 0);
       assert.equal(budget.snapshot().retries, 0);
       assert.equal(budget.snapshot().accountedTokens, 0);
+    });
+  }
+});
+
+// Deterministic mock-provider regression tests (do not substitute real LLM semantic evaluation).
+test('narrativeConsistency regression scenarios (prompt payload + simulated evaluator verdicts)', async (context) => {
+  const footballInput = {
+    ...input,
+    subject: 'Introducción a la programación',
+    topic: 'Variables',
+    learningObjective: 'Comprender almacenamiento y reasignación en variables.',
+    academicContext: {
+      sources: [{ sourceId: 'v1', content: 'Una variable asocia un identificador a un valor reasignable.' }],
+    },
+    narrativeTheme: 'Fútbol',
+  };
+
+  function makeFootballCandidate({ title, description, mappings, statement, justification }) {
+    return {
+      conceptualPlan: {
+        prioritizationRationale: 'Prioriza identificador y reasignación.',
+        concepts: [{ id: 'c1', concept: 'Variable', objective: 'Distinguir identificador y valor' }],
+      },
+      narrativeContext: {
+        title,
+        description,
+        mappings,
+        limitations: ['No representa tipos de datos.'],
+      },
+      questions: [{
+        id: 'q1',
+        conceptIds: ['c1'],
+        statement,
+        options: [
+          { id: 'A', text: 'Se actualiza el valor manteniendo el identificador.' },
+          {
+            id: 'B', text: 'Cambia el identificador y permanece el valor.',
+            possibleMisconception: 'Confunde identificador con valor.',
+            feedback: '¿Qué parte conserva su etiqueta cuando cambia el dato registrado?',
+          },
+          {
+            id: 'C', text: 'Se borra la variable del programa.',
+            possibleMisconception: 'Confunde reasignar con eliminar.',
+            feedback: '¿Desaparece el espacio o solo se reemplaza el valor almacenado?',
+          },
+        ],
+        correctOptionId: 'A',
+        academicJustification: justification,
+        sourceIds: ['v1'],
+      }],
+    };
+  }
+
+  const cases = [
+    {
+      label: 'Fútbol solicitado + narrativa de cocina -> narrativeConsistency 0',
+      cand: makeFootballCandidate({
+        title: 'Receta de cocina',
+        description: 'Un cocinero ajusta las porciones de una sopa.',
+        mappings: [{ academicConcept: 'Variable', narrativeElement: 'Frasco de especias' }],
+        statement: 'Al cambiar la cantidad de sal en el frasco, ¿qué ocurre con la variable?',
+        justification: 'La analogía de cocina conserva el concepto, pero ignora el tema Fútbol.',
+      }),
+      expectedScore: 0,
+      reason: 'El tema solicitado es Fútbol, pero la narrativa desarrolla un escenario de cocina.',
+      instruction: 'Reescribir el escenario y la pregunta integrando coherentemente el tema Fútbol.',
+    },
+    {
+      label: 'Fútbol solicitado + narrativa futbolística con correspondencias válidas -> narrativeConsistency 1',
+      cand: makeFootballCandidate({
+        title: 'El marcador del estadio',
+        description: 'El tablero actualiza los goles del equipo local durante el partido.',
+        mappings: [{ academicConcept: 'Variable', narrativeElement: 'Casilla identificada del marcador' }],
+        statement: 'Si el marcador del equipo local pasa de 1 a 2 goles, ¿qué ocurre con la variable?',
+        justification: 'El marcador modela una variable cuyo identificador persiste al reasignar el valor.',
+      }),
+      expectedScore: 1,
+    },
+    {
+      label: 'Fútbol solicitado + mención superficial en escenario ajeno -> narrativeConsistency 0',
+      cand: makeFootballCandidate({
+        title: 'Inventario de almacén con logo de fútbol',
+        description: 'Un operario cuenta cajas de tornillos en una bodega con un póster de fútbol.',
+        mappings: [{ academicConcept: 'Variable', narrativeElement: 'Estantería de tornillos' }],
+        statement: 'En la bodega de tornillos (con póster de fútbol), ¿qué cambia al actualizar el inventario?',
+        justification: 'El fútbol aparece solo como mención superficial en un escenario ajeno.',
+      }),
+      expectedScore: 0,
+      reason: 'La referencia al fútbol es superficial y el escenario funcional corresponde a un almacén de tornillos.',
+      instruction: 'Sustituir el escenario por uno donde el fútbol estructure realmente la pregunta y las correspondencias.',
+    },
+    {
+      label: 'Fútbol solicitado + narrativa futbolística que distorsiona el concepto -> narrativeConsistency 0',
+      cand: makeFootballCandidate({
+        title: 'Cambio de camiseta',
+        description: 'Al anotar un gol el jugador cambia de nombre y acumula todos los goles previos como nombres distintos.',
+        mappings: [{ academicConcept: 'Variable', narrativeElement: 'Jugador que cambia de identidad en cada gol' }],
+        statement: 'Si cada gol crea un jugador distinto, ¿qué representa la reasignación?',
+        justification: 'La analogía distorsiona la reasignación al cambiar la identidad.',
+      }),
+      expectedScore: 0,
+      reason: 'La analogía futbolística distorsiona el concepto académico de reasignación sobre el mismo identificador.',
+      instruction: 'Ajustar la analogía futbolística para que conserve el identificador al actualizar el valor.',
+    },
+  ];
+
+  for (const scenario of cases) {
+    await context.test(scenario.label, async (subtest) => {
+      const simulatedReport = makeReport();
+      simulatedReport.questionChecks[0].criteria.narrativeConsistency = scenario.expectedScore;
+      if (scenario.expectedScore === 0) {
+        simulatedReport.issues.push({
+          scope: 'QUESTION',
+          questionId: 'q1',
+          criterion: 'narrativeConsistency',
+          reason: scenario.reason,
+          correctionInstruction: scenario.instruction,
+        });
+      }
+
+      const { evaluator, llm, calls } = fixture(subtest, () => simulatedReport);
+      const result = await evaluator.evaluateLearningPath(footballInput, scenario.cand, llm.createBudget());
+      assert.equal(calls.length, 1);
+      assert.ok(calls[0].request.messages[1].content.includes('<narrative_theme>Fútbol</narrative_theme>'));
+      assert.equal(result.questionChecks[0].criteria.narrativeConsistency, scenario.expectedScore);
+      assert.equal(
+        result.issues.some(issue => issue.scope === 'QUESTION' && issue.criterion === 'narrativeConsistency'),
+        scenario.expectedScore === 0,
+      );
+    });
+  }
+});
+
+test('indirectness answer-position pattern scenarios (6 questions, 4 options, simulated evaluator verdicts)', async (context) => {
+  const sixQuestionInput = {
+    ...input,
+    subject: 'Introducción a la programación',
+    topic: 'Variables',
+    learningObjective: 'Comprender almacenamiento y reasignación en variables.',
+    academicContext: {
+      sources: [{ sourceId: 'v1', content: 'Una variable asocia un identificador a un valor reasignable.' }],
+    },
+    narrativeTheme: 'Fútbol',
+    questionCount: 6,
+    optionsPerQuestion: 4,
+  };
+
+  function makeSixQuestionCandidate(correctPositions) {
+    const optionIds = ['A', 'B', 'C', 'D'];
+    return {
+      conceptualPlan: {
+        prioritizationRationale: 'Cubre fundamentos de variables en seis preguntas progresivas.',
+        concepts: [{ id: 'c1', concept: 'Variable', objective: 'Usar variables correctamente' }],
+      },
+      narrativeContext: {
+        title: 'Marcador del partido',
+        description: 'Seguimiento de estadísticas durante un partido de fútbol.',
+        mappings: [{ academicConcept: 'Variable', narrativeElement: 'Casilla del marcador' }],
+        limitations: ['No cubre tipos de datos compuestos.'],
+      },
+      questions: correctPositions.map((correctId, index) => ({
+        id: `q${index + 1}`,
+        conceptIds: ['c1'],
+        statement: `Pregunta ${index + 1} sobre el marcador del partido.`,
+        options: optionIds.map(optionId => (optionId === correctId
+          ? { id: optionId, text: `Opción correcta ${index + 1}` }
+          : {
+            id: optionId,
+            text: `Distractor ${optionId} de pregunta ${index + 1}`,
+            possibleMisconception: `Confusión ${optionId} en pregunta ${index + 1}`,
+            feedback: `¿Qué ocurre en el marcador si consideras ${optionId}?`,
+          })),
+        correctOptionId: correctId,
+        academicJustification: 'Respaldado por la fuente v1.',
+        sourceIds: ['v1'],
+      })),
+    };
+  }
+
+  function makeSixQuestionReport(correctPositions, failingQuestionIds = [], reason = '', instruction = '') {
+    const optionIds = ['A', 'B', 'C', 'D'];
+    const failing = new Set(failingQuestionIds);
+    const questionChecks = correctPositions.map((_, index) => {
+      const qId = `q${index + 1}`;
+      return {
+        questionId: qId,
+        criteria: {
+          academicFidelity: 1,
+          conceptualAlignment: 1,
+          reflection: 1,
+          clarity: 1,
+          uniqueCorrectAnswer: 1,
+          distractorQuality: 1,
+          indirectness: failing.has(qId) ? 0 : 1,
+          narrativeConsistency: 1,
+        },
+      };
+    });
+    const feedbackChecks = correctPositions.flatMap((correctId, index) =>
+      optionIds
+        .filter(optionId => optionId !== correctId)
+        .map(optionId => ({
+          questionId: `q${index + 1}`,
+          optionId,
+          criteria: {
+            relevance: 1,
+            academicFidelity: 1,
+            indirectness: 1,
+            usefulness: 1,
+            clarity: 1,
+            diagnosticPrudence: 1,
+          },
+        })));
+    const issues = failingQuestionIds.map(questionId => ({
+      scope: 'QUESTION',
+      questionId,
+      criterion: 'indirectness',
+      reason,
+      correctionInstruction: instruction,
+    }));
+    return {
+      rubricVersion: RUBRIC_VERSION,
+      questionChecks,
+      feedbackChecks,
+      globalChecks: { coverage: 1, progression: 1, coherence: 1 },
+      issues,
+      suggestions: [],
+    };
+  }
+
+  const cases = [
+    {
+      label: 'seis respuestas correctas en A -> patrón detectado (indirectness 0)',
+      positions: ['A', 'A', 'A', 'A', 'A', 'A'],
+      failingIds: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'],
+      reason: 'Todas las respuestas correctas están concentradas en la opción A, formando un patrón predecible por posición.',
+      instruction: 'Redistribuir la ubicación de la alternativa correcta para eliminar la concentración en A.',
+    },
+    {
+      label: 'distribución variada sin patrón evidente -> aprueba (indirectness 1)',
+      positions: ['B', 'D', 'A', 'C', 'B', 'A'],
+      failingIds: [],
+    },
+    {
+      label: 'repetición parcial no predecible -> no se rechaza automáticamente (indirectness 1)',
+      positions: ['C', 'A', 'A', 'D', 'B', 'C'],
+      failingIds: [],
+    },
+    {
+      label: 'secuencia deliberadamente predecible A-B-C-D-A-B -> patrón detectado (indirectness 0)',
+      positions: ['A', 'B', 'C', 'D', 'A', 'B'],
+      failingIds: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'],
+      reason: 'Las respuestas correctas siguen la secuencia cíclica predecible A-B-C-D-A-B.',
+      instruction: 'Romper la secuencia cíclica reubicando las opciones correctas sin patrón predecible.',
+    },
+  ];
+
+  for (const scenario of cases) {
+    await context.test(scenario.label, async (subtest) => {
+      const cand = makeSixQuestionCandidate(scenario.positions);
+      const simulatedReport = makeSixQuestionReport(
+        scenario.positions, scenario.failingIds, scenario.reason, scenario.instruction,
+      );
+      const { evaluator, llm, calls } = fixture(subtest, () => simulatedReport);
+      const result = await evaluator.evaluateLearningPath(sixQuestionInput, cand, llm.createBudget());
+
+      assert.equal(calls.length, 1);
+      const userPayload = calls[0].request.messages[1].content;
+      assert.ok(userPayload.includes('<question_count>6</question_count>'));
+      assert.ok(userPayload.includes('<options_per_question>4</options_per_question>'));
+
+      const failedIndirectness = result.questionChecks
+        .filter(check => check.criteria.indirectness === 0)
+        .map(check => check.questionId);
+      assert.deepEqual(failedIndirectness, scenario.failingIds);
+      assert.equal(result.issues.length, scenario.failingIds.length);
     });
   }
 });
