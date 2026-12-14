@@ -6,7 +6,6 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
 import { TopicCard } from "@/components/notebook/TopicCard";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
 import { createSession, getSubjects, getTopics, type Subject, type Topic } from "@/lib/api";
 import { getSesionesLocales, guardarSesionLocal, sesionesParaSidebar, type SesionLocal } from "@/lib/sesiones-locales";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -58,7 +57,7 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
     }
   }
 
-  if (!subject) return <Spinner />; // La carga y los errores completos vienen en la #70
+    if (!subject) return null; 
 
   return (
     <AppShell

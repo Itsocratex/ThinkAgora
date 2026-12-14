@@ -96,3 +96,13 @@ export function ChatIcon(props: IconProps) {
     </svg>
   );
 }
+
+// Provisional: reemplazar por el SVG exacto de Figma ("Carga completa · Variables")
+export function CheckCircleIcon(props: IconProps) {
+  return (
+    <svg width={40} height={40} viewBox="0 0 40 40" {...base} {...props}>
+      <circle cx="20" cy="20" r="16" stroke="currentColor" strokeWidth={2.5} />
+      <path d="M13 20.5L17.5 25L27 15.5" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
