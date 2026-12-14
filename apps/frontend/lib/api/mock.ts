@@ -111,6 +111,25 @@ function buildSession(sessionId: string): Session {
   if (Date.now() - state.createdAt < PREPARING_MS) {
     return { ...base, status: "PREPARING", scenario: null, progress: null, currentQuestion: null, answer: null, feedback: null, error: null };
   }
+    // Solo en el mock: "Funciones y parámetros" falla al preparar, para probar el estado de error (#69).
+  // Usa el ejemplo failedRetryable del contrato.
+  if (state.topicId === "topic_04") {
+    return {
+      ...base,
+      status: "ERROR",
+      scenario: null,
+      progress: null,
+      currentQuestion: null,
+      answer: null,
+      feedback: null,
+      error: {
+        code: "LEARNING_PATH_GENERATION_FAILED",
+        message: "No fue posible preparar la sesión.",
+        retryable: true,
+        operation: "GENERATE_LEARNING_PATH",
+      },
+    };
+  }
 
   if (state.completed) {
     return {

@@ -5,7 +5,7 @@ import { OptionCard } from "@/components/question/OptionCard";
 import { QuestionCard } from "@/components/question/QuestionCard";
 import { WizardBar } from "@/components/question/WizardBar";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+
 import {
   advance,
   getQuestionReview,
@@ -18,6 +18,10 @@ import { use, useEffect, useState } from "react";
 import styles from "./SesionDialogo.module.css";
 import { SesionShell } from "./SesionShell";
 import { SesionCarga } from "./SesionCarga";
+import { useRouter } from "next/navigation";
+import { SesionErrorPreparacion } from "./SesionErrorPreparacion";
+import { SesionLista } from "./SesionLista";
+import cargaStyles from "./SesionCarga.module.css";
 
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
@@ -32,6 +36,8 @@ type Reviewing = { position: number; number: number; data: QuestionReview };
 
 export function SesionDialogo({ params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = use(params);
+  const router = useRouter();
+  const [started, setStarted] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -110,13 +116,62 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     if (reviewing.position + 1 < visited.length) openReview(reviewing.position + 1);
     else setReviewing(null);
   }
-  if (!session) return <Spinner />;
 
-  // Mientras el backend prepara la sesión (#72)
+    // Vuelve al cuaderno con el tema de la sesión ya elegido (#69)
+  function handleChangeTopic() {
+    if (!session) return;
+    const { subjectId, topicId } = session;
+    router.push(`/cuaderno/${encodeURIComponent(subjectId)}?tema=${encodeURIComponent(topicId)}`);
+  }
+  if (!session) return null;
+
+  const cambiarTema = (
+    <Button variant="secondary" onClick={handleChangeTopic} iconLeft={<ArrowLeftIcon />}>
+      Cambiar tema
+    </Button>
+  );
+
+  // Presentación de la sesión: preparando, error y lista (#69)
   if (session.status === "PREPARING") {
     return (
-      <SesionShell session={session} pageLabel="Presentación de la sesión">
+      <SesionShell
+        session={session}
+        pageLabel="Presentación de la sesión"
+        actions={<div className={cargaStyles.acciones}>{cambiarTema}</div>}
+      >
         <SesionCarga />
+      </SesionShell>
+    );
+  }
+
+  if (session.status === "ERROR" && session.error.operation === "GENERATE_LEARNING_PATH") {
+    return (
+      <SesionShell
+        session={session}
+        pageLabel="Presentación de la sesión"
+        actions={<div className={cargaStyles.acciones}>{cambiarTema}</div>}
+      >
+        <SesionErrorPreparacion message={session.error.message} />
+      </SesionShell>
+    );
+  }
+
+  // Lista: recién preparada y sin respuestas. Si se recarga a mitad de sesión, va directo a la pregunta
+  if (session.status === "AWAITING_ANSWER" && !started && session.progress.answeredQuestions === 0) {
+    return (
+      <SesionShell
+        session={session}
+        pageLabel="Presentación de la sesión"
+        actions={
+          <div className={cargaStyles.acciones}>
+            {cambiarTema}
+            <Button onClick={() => setStarted(true)} iconRight={<ArrowRightIcon />}>
+              Comenzar sesión
+            </Button>
+          </div>
+        }
+      >
+        <SesionLista />
       </SesionShell>
     );
   }

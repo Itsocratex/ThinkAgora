@@ -16,3 +16,14 @@
   line-height: 45px;
   font-weight: 700;
 }
+/* Ícono de "lista": mismo azul que el anillo de carga */
+.icon {
+  color: var(--action-primary);
+}
+
+/* Botones de la barra de abajo, alineados a la derecha (gap provisional: confirmar en Figma) */
+.acciones {
+  display: flex;
+  gap: var(--space-16);
+  margin-left: auto;
+}
