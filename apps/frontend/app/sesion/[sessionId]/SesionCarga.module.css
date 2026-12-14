@@ -5,6 +5,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  animation: aparecer 300ms ease-out;
 }
 
 /* Heading 1.1: 36/45, 700, azul marca, centrado */
@@ -26,4 +27,18 @@
   display: flex;
   gap: var(--space-16);
   margin-left: auto;
+  animation: aparecer 300ms ease-out;
+}
+
+/* Difuminado al pasar entre carga, lista y escenario (Disolver de Figma) */
+@keyframes aparecer {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .carga,
+  .acciones {
+    animation: none;
+  }
 }
