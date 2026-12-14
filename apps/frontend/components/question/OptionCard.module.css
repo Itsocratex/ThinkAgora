@@ -24,3 +24,8 @@
 .option[aria-pressed="true"] .badge {
   background: var(--cream-50);
 }
+/* Opción enviada e incorrecta: fondo terracota, texto crema (Feedback · Incorrecta) */
+.option.incorrect {
+  background: var(--accent);
+  color: var(--text-inverse);
+}

@@ -22,6 +22,7 @@ import { SesionErrorPreparacion } from "./SesionErrorPreparacion";
 import { SesionEscenario } from "./SesionEscenario";
 import { SesionLista } from "./SesionLista";
 import { SesionShell } from "./SesionShell";
+import { FeedbackStatus } from "@/components/question/FeedbackStatus";
 
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
@@ -214,6 +215,10 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
 
     const locked = Boolean(reviewing) || answered || submitting;
     const canGoBack = !submitting && (reviewing ? reviewing.position > 0 : visited.length > 0);
+        // Respuesta y retroalimentación a mostrar: la de la pregunta en revisión o la recién enviada
+    let result = null;
+    if (answered) result = { answer: session.answer, feedback: session.feedback };
+    if (reviewing) result = { answer: reviewing.data.answer, feedback: reviewing.data.feedback };
 
     return (
       <SesionShell session={session}>
@@ -229,11 +234,16 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
             />
           </div>
 
-          <section className={styles.answer} aria-labelledby="elige-respuesta">
-            <header className={styles.answerHeader}>
-              <ChatIcon className={styles.chatIcon} />
-              <h3 id="elige-respuesta" className={styles.answerTitle}>Elige tu respuesta</h3>
-            </header>
+          <section className={styles.answer} aria-label="Elige tu respuesta">
+            {/* Después de responder, la retroalimentación reemplaza el encabezado (Figma) */}
+            {result ? (
+              <FeedbackStatus correct={result.answer.isCorrect} text={result.feedback.text} />
+            ) : (
+              <header className={styles.answerHeader}>
+                <ChatIcon className={styles.chatIcon} />
+                <h3 className={styles.answerTitle}>Elige tu respuesta</h3>
+              </header>
+            )}
 
             <div className={styles.options}>
               {question.options.map((option, i) => (
@@ -244,6 +254,8 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
                   selected={chosenId === option.id}
                   onSelect={() => setSelectedOptionId(option.id)}
                   disabled={locked}
+                  submitted={result?.answer.selectedOptionId === option.id}
+                  incorrect={result?.answer.selectedOptionId === option.id && !result.answer.isCorrect}
                 />
               ))}
             </div>
