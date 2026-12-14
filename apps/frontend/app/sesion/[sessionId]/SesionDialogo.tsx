@@ -17,6 +17,7 @@ import {
 import { use, useEffect, useState } from "react";
 import styles from "./SesionDialogo.module.css";
 import { SesionShell } from "./SesionShell";
+import { SesionCarga } from "./SesionCarga";
 
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
@@ -109,8 +110,16 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     if (reviewing.position + 1 < visited.length) openReview(reviewing.position + 1);
     else setReviewing(null);
   }
+  if (!session) return <Spinner />;
 
-  if (!session || session.status === "PREPARING") return <Spinner />;
+  // Mientras el backend prepara la sesión (#72)
+  if (session.status === "PREPARING") {
+    return (
+      <SesionShell session={session} pageLabel="Presentación de la sesión">
+        <SesionCarga />
+      </SesionShell>
+    );
+  }
 
   if (session.status === "AWAITING_ANSWER" || session.status === "FEEDBACK_READY") {
     const answered = session.status === "FEEDBACK_READY";
