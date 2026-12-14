@@ -1,0 +1,82 @@
+/* Contenido: padding 16/56 (igual que el cuaderno); 12px entre encabezado y escenario */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-16) var(--space-56);
+  animation: aparecer 300ms ease-out;
+}
+
+/* Header (mismo componente que el cuaderno), con el contenido centrado */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-16);
+  margin-top: var(--space-20);
+  padding: var(--space-12) 36px;
+  border: 1.44px solid var(--line-control);
+  border-radius: var(--radius-xl);
+  background: var(--cream-50);
+}
+
+/* Ícono 56×56 sobre azul marca */
+.headerIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-xl);
+  background: var(--action-primary);
+  color: var(--text-inverse);
+}
+
+/* Heading 2: 20/45, 700 (igual que el cuaderno) */
+.title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 45px;
+  font-weight: 700;
+}
+
+/* Article: padding 16/20, gap 12, borde 0.741 al 25 %, 286px de alto */
+.scenario {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-height: 286px;
+  padding: var(--space-16) var(--space-20);
+  border: 0.741px solid rgba(31, 78, 140, 0.25);
+  border-radius: var(--radius-2xl); /* radius-20 en Figma: confirmar */
+  background: var(--cream-50);
+}
+
+/* "Imagina que...": Heading 3, 20/32, 700, terracota */
+.lead {
+  margin: 0;
+  color: var(--accent);
+  font-size: 20px;
+  line-height: 32px;
+  font-weight: 700;
+}
+
+/* Texto del escenario: 24/47, 400, azul marca, 8px arriba */
+.text {
+  margin: 0;
+  padding-top: var(--space-8);
+  color: var(--text-primary);
+  font-size: 24px;
+  line-height: 47px;
+}
+@keyframes aparecer {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page {
+    animation: none;
+  }
+}

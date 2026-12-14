@@ -5,7 +5,6 @@ import { OptionCard } from "@/components/question/OptionCard";
 import { QuestionCard } from "@/components/question/QuestionCard";
 import { WizardBar } from "@/components/question/WizardBar";
 import { Button } from "@/components/ui/Button";
-
 import {
   advance,
   getQuestionReview,
@@ -14,14 +13,15 @@ import {
   type QuestionReview,
   type Session,
 } from "@/lib/api";
-import { use, useEffect, useState } from "react";
-import styles from "./SesionDialogo.module.css";
-import { SesionShell } from "./SesionShell";
-import { SesionCarga } from "./SesionCarga";
 import { useRouter } from "next/navigation";
-import { SesionErrorPreparacion } from "./SesionErrorPreparacion";
-import { SesionLista } from "./SesionLista";
+import { use, useEffect, useState } from "react";
 import cargaStyles from "./SesionCarga.module.css";
+import styles from "./SesionDialogo.module.css";
+import { SesionCarga } from "./SesionCarga";
+import { SesionErrorPreparacion } from "./SesionErrorPreparacion";
+import { SesionEscenario } from "./SesionEscenario";
+import { SesionLista } from "./SesionLista";
+import { SesionShell } from "./SesionShell";
 
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
@@ -37,7 +37,8 @@ type Reviewing = { position: number; number: number; data: QuestionReview };
 export function SesionDialogo({ params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = use(params);
   const router = useRouter();
-  const [started, setStarted] = useState(false);
+  // Pasos del frontend antes de la pregunta 1: el contrato pasa directo a AWAITING_ANSWER (#69, #68)
+  const [step, setStep] = useState<"lista" | "escenario" | "preguntas">("lista");
   const [session, setSession] = useState<Session | null>(null);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -117,12 +118,14 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     else setReviewing(null);
   }
 
-    // Vuelve al cuaderno con el tema de la sesión ya elegido (#69)
+  // Vuelve al cuaderno con el tema de la sesión ya elegido (#69)
   function handleChangeTopic() {
     if (!session) return;
     const { subjectId, topicId } = session;
     router.push(`/cuaderno/${encodeURIComponent(subjectId)}?tema=${encodeURIComponent(topicId)}`);
   }
+
+  // Mientras llega la sesión no se muestra nada: la única carga es la de PREPARING (#72)
   if (!session) return null;
 
   const cambiarTema = (
@@ -131,13 +134,14 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     </Button>
   );
 
-  // Presentación de la sesión: preparando, error y lista (#69)
+  // Presentación de la sesión: preparando, error y lista (#69).
+  // Cada barra de botones lleva su `key` para que el difuminado se repita al cambiar de pantalla.
   if (session.status === "PREPARING") {
     return (
       <SesionShell
         session={session}
         pageLabel="Presentación de la sesión"
-        actions={<div className={cargaStyles.acciones}>{cambiarTema}</div>}
+        actions={<div key="preparando" className={cargaStyles.acciones}>{cambiarTema}</div>}
       >
         <SesionCarga />
       </SesionShell>
@@ -149,7 +153,7 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
       <SesionShell
         session={session}
         pageLabel="Presentación de la sesión"
-        actions={<div className={cargaStyles.acciones}>{cambiarTema}</div>}
+        actions={<div key="error" className={cargaStyles.acciones}>{cambiarTema}</div>}
       >
         <SesionErrorPreparacion message={session.error.message} />
       </SesionShell>
@@ -157,21 +161,43 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
   }
 
   // Lista: recién preparada y sin respuestas. Si se recarga a mitad de sesión, va directo a la pregunta
-  if (session.status === "AWAITING_ANSWER" && !started && session.progress.answeredQuestions === 0) {
+  const recienPreparada = session.status === "AWAITING_ANSWER" && session.progress.answeredQuestions === 0;
+
+  if (recienPreparada && step === "lista") {
     return (
       <SesionShell
         session={session}
         pageLabel="Presentación de la sesión"
         actions={
-          <div className={cargaStyles.acciones}>
+          <div key="lista" className={cargaStyles.acciones}>
             {cambiarTema}
-            <Button onClick={() => setStarted(true)} iconRight={<ArrowRightIcon />}>
+            <Button onClick={() => setStep("escenario")} iconRight={<ArrowRightIcon />}>
               Comenzar sesión
             </Button>
           </div>
         }
       >
         <SesionLista />
+      </SesionShell>
+    );
+  }
+
+  // Escenario: se presenta una vez, antes de la primera pregunta (#68)
+  if (recienPreparada && step === "escenario") {
+    return (
+      <SesionShell
+        session={session}
+        pageLabel="Presentación de la sesión"
+        actions={
+          <div key="escenario" className={cargaStyles.acciones}>
+            {cambiarTema}
+            <Button onClick={() => setStep("preguntas")} iconRight={<ArrowRightIcon />}>
+              Comenzar reflexión
+            </Button>
+          </div>
+        }
+      >
+        <SesionEscenario scenario={session.scenario} />
       </SesionShell>
     );
   }
@@ -246,5 +272,6 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     );
   }
 
+  // COMPLETED y otros errores vienen en otras tareas (#75)
   return <SesionShell session={session}>{null}</SesionShell>;
 }
