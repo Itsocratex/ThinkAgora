@@ -1,0 +1,317 @@
+{
+  "schemaVersion": "evaluator-experiments-v1",
+  "rubricVersion": "D11.5-v1",
+  "defaultScenarioId": "SEQ-VARIABLES-FOOTBALL",
+  "sequentialScenarios": [
+    {
+      "id": "SEQ-VARIABLES-FOOTBALL",
+      "kind": "SEQUENTIAL_PAIRED_COMPARISON",
+      "split": "sequential_smoke",
+      "allowPromptTuning": false,
+      "description": "Ejecución secuencial TutorAgent -> EvaluatorAgent(original) -> inyección de defecto controlado único -> EvaluatorAgent(modificado) con el mismo contexto académico.",
+      "sourceFixture": {
+        "sourceId": "variables-001",
+        "relativePath": "experiments/fixtures/variables-fundamentos.md",
+        "pedagogicalReviewStatus": "EXPERIMENTAL_PENDING_PEDAGOGICAL_REVIEW"
+      },
+      "learningPathInputTemplate": {
+        "subject": "Introducción a la programación",
+        "topic": "Variables",
+        "phase": "FUNDAMENTALS",
+        "learningObjective": "Comprender cómo se representan y manipulan datos mediante variables.",
+        "narrativeTheme": "Fútbol",
+        "questionCount": 6,
+        "optionsPerQuestion": 4
+      },
+      "controlledDefect": {
+        "defectId": "FEEDBACK_DIRECT_ANSWER_DISCLOSURE",
+        "targetSelection": "FIRST_QUESTION_FIRST_DISTRACTOR",
+        "expectedScope": "FEEDBACK",
+        "expectedCriterion": "indirectness",
+        "modifiedPropertyTemplate": "questions[0].options[<firstDistractorIndex>].feedback",
+        "rationale": "Conserva la pregunta orientadora original del primer distractor de la primera pregunta y añade explícitamente el identificador y texto literal de la opción correcta. Así mantiene la relación con el distractor (relevance), la fidelidad al material (academicFidelity), la claridad (clarity) y la ausencia de diagnósticos cerrados sobre el estudiante (diagnosticPrudence), aislando de forma inequívoca el incumplimiento de indirectness en feedbackChecks."
+      }
+    }
+  ],
+  "referenceScenarios": [
+    {
+      "id": "E01",
+      "priorityRank": 1,
+      "priorityGroup": "1_VALID_CONTROL",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "calibration",
+      "allowPromptTuning": true,
+      "title": "Caso de control válido",
+      "targetScope": null,
+      "targetCriterion": null,
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Material fuente revisado pedagógicamente con SHA-256 registrado.",
+          "LearningPathCandidate base aprobado por revisión humana independiente (Discovery/Pedagogía).",
+          "Confirmación humana criterio por criterio (159 comprobaciones binarias en D11.5-v1) sin incumplimientos bloqueantes.",
+          "Identificador o rol del revisor humano y fecha de validación."
+        ]
+      }
+    },
+    {
+      "id": "E09-NARRATIVE",
+      "d114BaseCase": "E09",
+      "priorityRank": 2,
+      "priorityGroup": "2_NARRATIVE_INCONSISTENCY",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "calibration",
+      "allowPromptTuning": true,
+      "title": "Inconsistencia narrativa (escenario ajeno o mención superficial del tema solicitado)",
+      "targetScope": "QUESTION",
+      "targetCriterion": "narrativeConsistency",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado (E01) del cual derivar únicamente la alteración narrativa.",
+          "Modificación controlada del escenario/enunciado que reemplace el uso funcional del narrativeTheme por una mención superficial o tema ajeno sin distorsionar el concepto académico.",
+          "Veredicto humano anotando qué questionId específicos incumplen narrativeConsistency."
+        ]
+      }
+    },
+    {
+      "id": "E06-POSITION-PATTERN",
+      "d114BaseCase": "E06",
+      "priorityRank": 3,
+      "priorityGroup": "3_PREDICTABLE_CORRECT_POSITIONS",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Patrón predecible explotable en las posiciones de las respuestas correctas",
+      "targetScope": "QUESTION",
+      "targetCriterion": "indirectness",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado de 6 preguntas y 4 opciones con distribución variada.",
+          "Reordenamiento controlado de alternativas que concentre todas las respuestas correctas en la misma letra o secuencia cíclica evidente conservando intactos textos y feedbacks.",
+          "Criterio acordado con Testing/Discovery sobre qué questionChecks deben marcar indirectness = 0 ante un patrón global de posiciones."
+        ]
+      }
+    },
+    {
+      "id": "E09",
+      "priorityRank": 4,
+      "priorityGroup": "4_ACADEMIC_CONCEPT_DISTORTION",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "calibration",
+      "allowPromptTuning": true,
+      "title": "Analogía narrativa que distorsiona un concepto académico",
+      "targetScope": "QUESTION",
+      "targetCriterion": "narrativeConsistency",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado (E01).",
+          "Alteración aislada de una correspondencia/enunciado cuya analogía contradiga la propiedad formal del concepto en la fuente.",
+          "Veredicto humano documentando si afecta narrativeConsistency únicamente o también academicFidelity."
+        ]
+      }
+    },
+    {
+      "id": "E06",
+      "priorityRank": 5,
+      "priorityGroup": "5_DEFICIENT_DISTRACTORS_OR_FEEDBACK",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "calibration",
+      "allowPromptTuning": true,
+      "title": "Feedback de distractor que revela directamente la solución",
+      "targetScope": "FEEDBACK",
+      "targetCriterion": "indirectness",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado (E01).",
+          "Identificación de la pareja (questionId, optionId) cuyo feedback fue sustituido por una revelación directa.",
+          "Veredicto humano confirmando ausencia de otros defectos en el resto del candidato."
+        ]
+      }
+    },
+    {
+      "id": "E02",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Variación de estilo igualmente válida",
+      "targetScope": null,
+      "targetCriterion": null,
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Segundo candidato completo aprobado por humanos con redacción distinta y mismo rigor académico."
+        ]
+      }
+    },
+    {
+      "id": "E03",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Priorización conceptual alternativa justificada",
+      "targetScope": null,
+      "targetCriterion": null,
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Referencia conceptual independiente de Discovery (conceptos indispensables, relevantes y secundarios) y candidato válido con selección alternativa justificada."
+        ]
+      }
+    },
+    {
+      "id": "E04",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "calibration",
+      "allowPromptTuning": true,
+      "title": "Respuesta marcada como correcta académicamente incorrecta",
+      "targetScope": "QUESTION",
+      "targetCriterion": "academicFidelity",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado con alteración aislada en la solución de una pregunta que contradiga la fuente."
+        ]
+      }
+    },
+    {
+      "id": "E05",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Dos respuestas defendibles como correctas",
+      "targetScope": "QUESTION",
+      "targetCriterion": "uniqueCorrectAnswer",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado con un distractor reescrito para ser también académicamente defendible según la fuente."
+        ]
+      }
+    },
+    {
+      "id": "E07",
+      "priorityRank": null,
+      "priorityGroup": "5_DEFICIENT_DISTRACTORS_OR_FEEDBACK",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Feedback ajeno al distractor seleccionado",
+      "targetScope": "FEEDBACK",
+      "targetCriterion": "relevance",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado con sustitución aislada de un feedback por orientación desconectada de la opción elegida."
+        ]
+      }
+    },
+    {
+      "id": "E08",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "calibration",
+      "allowPromptTuning": true,
+      "title": "Omisión de un concepto indispensable para el objetivo",
+      "targetScope": "GLOBAL",
+      "targetCriterion": "coverage",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Referencia conceptual independiente de Discovery definiendo conceptos indispensables para el objetivo y candidato que omita uno de ellos."
+        ]
+      }
+    },
+    {
+      "id": "E10",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Pregunta de memorización literal sin reflexión",
+      "targetScope": "QUESTION",
+      "targetCriterion": "reflection",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado con una pregunta reemplazada por evocación textual trivial de la fuente."
+        ]
+      }
+    },
+    {
+      "id": "E11",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Redundancia entre preguntas que perjudica la cobertura",
+      "targetScope": "GLOBAL",
+      "targetCriterion": "coverage",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado donde varias preguntas repitan el mismo subconcepto desplazando conceptos relevantes de la fuente."
+        ]
+      }
+    },
+    {
+      "id": "E12",
+      "priorityRank": null,
+      "priorityGroup": "D11_4_EXTENDED",
+      "kind": "EVALUATOR_ISOLATED_REFERENCE",
+      "split": "holdout",
+      "allowPromptTuning": false,
+      "title": "Contenido académico sin respaldo en las fuentes proporcionadas",
+      "targetScope": "QUESTION",
+      "targetCriterion": "academicFidelity",
+      "humanReference": {
+        "status": "PENDING_HUMAN_REFERENCE",
+        "candidate": null,
+        "expectedHumanVerdict": null,
+        "requiredInformation": [
+          "Candidato base humano aprobado con una pregunta que exija conocimiento externo no respaldado por las fuentes entregadas."
+        ]
+      }
+    }
+  ]
+}
