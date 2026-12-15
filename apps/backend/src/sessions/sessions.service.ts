@@ -5,6 +5,7 @@ import { HttpApiError } from '../http/http-api-error';
 import { StudySession } from './domain/study-session';
 import type {
   PreparingSessionResponseDto,
+  QuestionReviewDto,
   SessionResponseDto,
 } from './dto/session.dto';
 import { SessionMapper } from './mappers/session.mapper';
@@ -73,7 +74,7 @@ export class SessionsService {
       if (this.repository.update(session, expectedVersion)) return SessionMapper.toDto(session);
 
       const current = this.findSession(sessionId);
-      result = current.currentAnswer?.questionId === questionId
+      result = current.getConfirmedResponse(questionId)
         ? 'ANSWER_ALREADY_REGISTERED'
         : 'INVALID_SESSION_STATE';
     }
@@ -84,10 +85,44 @@ export class SessionsService {
       case 'ANSWER_ALREADY_REGISTERED':
         throw new HttpApiError(409, result, 'Esta pregunta ya fue respondida.');
       case 'INVALID_SESSION_STATE':
-        throw new HttpApiError(409, result, 'La operación no está permitida para la sesión en su estado actual.');
+        throw this.invalidSessionState();
       case 'INVALID_LEARNING_PATH':
         throw new HttpApiError(500, 'INTERNAL_ERROR', 'Ocurrió un error interno inesperado.');
     }
+  }
+
+  advance(sessionId: string, questionId: string): SessionResponseDto {
+    const session = this.findSession(sessionId);
+    const expectedVersion = session.version;
+    const result = session.advance(questionId);
+    if (result === 'INVALID_SESSION_STATE') throw this.invalidSessionState();
+    if (!this.repository.update(session, expectedVersion)) {
+      this.findSession(sessionId);
+      throw this.invalidSessionState();
+    }
+    if (result === 'INCONSISTENT_SESSION') {
+      throw new HttpApiError(500, 'INTERNAL_ERROR', 'Ocurrió un error interno inesperado.');
+    }
+    return SessionMapper.toDto(session);
+  }
+
+  getQuestionReview(sessionId: string, questionId: string): QuestionReviewDto {
+    const session = this.findSession(sessionId);
+    const question = session.learningPath?.questions.find(item => item.id === questionId);
+    const response = session.getConfirmedResponse(questionId);
+    if (!question || !response) {
+      throw new HttpApiError(404, 'RESOURCE_NOT_FOUND', 'El recurso solicitado no está disponible.');
+    }
+    if (session.status === 'PREPARING' || session.status === 'ERROR') throw this.invalidSessionState();
+    return {
+      question: SessionMapper.toPublicQuestion(question),
+      answer: { ...response.answer },
+      feedback: { ...response.feedback },
+    };
+  }
+
+  private invalidSessionState(): HttpApiError {
+    return new HttpApiError(409, 'INVALID_SESSION_STATE', 'La operación no está permitida para la sesión en su estado actual.');
   }
 
   private findSession(sessionId: string): StudySession {
