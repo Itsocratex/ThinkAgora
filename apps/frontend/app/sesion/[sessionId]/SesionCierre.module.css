@@ -1,0 +1,71 @@
+/* Contenido: padding 16/56, como el resto de la sesión */
+.page {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-16) var(--space-56);
+  animation: aparecer 300ms ease-out;
+}
+
+/* Tarjeta: 20 arriba, padding 36, borde 2px blue/700 al 30%, radio 12, crema */
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: var(--space-20);
+  padding: 36px;
+  border: 2px solid rgba(31, 78, 140, 0.3);
+  border-radius: var(--radius-xl);
+  background: var(--cream-50);
+}
+
+/* Insignia: pastilla de 28px, padding 4/14, gap 8, blue/300 al 25%, texto 14/20 700 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 28px;
+  margin: 0;
+  padding: var(--space-4) 14px;
+  border-radius: 999px;
+  background: rgba(143, 184, 222, 0.25);
+  color: var(--text-primary);
+  font-size: var(--text-label);
+  line-height: 20px;
+  font-weight: 700;
+}
+
+/* Título: 12 arriba, 30/36 700 */
+.title {
+  margin: var(--space-12) 0 0;
+  color: var(--text-primary);
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 700;
+}
+
+/* Texto: 12 arriba, 18/29.25 400 */
+.text {
+  margin: var(--space-12) 0 0;
+  color: var(--text-primary);
+  font-size: 18px;
+  line-height: 29.25px;
+}
+
+/* Pie: 28 arriba, línea superior 0.667 y botón a la derecha con padding 12/0 */
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  align-self: stretch;
+  margin-top: 28px;
+  padding: var(--space-12) 0;
+  border-top: 0.667px solid var(--line-subtle);
+}
+
+@keyframes aparecer {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page { animation: none; }
+}

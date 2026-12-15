@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowLeftIcon, ArrowRightIcon, ChatIcon } from "@/components/icons";
+import { FeedbackStatus } from "@/components/question/FeedbackStatus";
 import { OptionCard } from "@/components/question/OptionCard";
 import { QuestionCard } from "@/components/question/QuestionCard";
 import { WizardBar } from "@/components/question/WizardBar";
@@ -15,14 +16,14 @@ import {
 } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useState } from "react";
-import cargaStyles from "./SesionCarga.module.css";
-import styles from "./SesionDialogo.module.css";
 import { SesionCarga } from "./SesionCarga";
+import cargaStyles from "./SesionCarga.module.css";
+import { SesionCierre } from "./SesionCierre";
+import styles from "./SesionDialogo.module.css";
 import { SesionErrorPreparacion } from "./SesionErrorPreparacion";
 import { SesionEscenario } from "./SesionEscenario";
 import { SesionLista } from "./SesionLista";
 import { SesionShell } from "./SesionShell";
-import { FeedbackStatus } from "@/components/question/FeedbackStatus";
 
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
@@ -284,6 +285,20 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     );
   }
 
-  // COMPLETED y otros errores vienen en otras tareas (#75)
+  // Cierre de Fundamentos al responder la última pregunta
+  if (session.status === "COMPLETED") {
+    return (
+      <SesionShell session={session}>
+        <SesionCierre
+          subjectId={session.subjectId}
+          topicId={session.topicId}
+          total={session.progress.totalQuestions}
+          steps={STEPS}
+        />
+      </SesionShell>
+    );
+  }
+
+  // Otros errores vienen en otra tarea (#75)
   return <SesionShell session={session}>{null}</SesionShell>;
 }
