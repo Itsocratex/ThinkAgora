@@ -1,5 +1,7 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
+const { readFile, rm } = require('node:fs/promises');
+const { join } = require('node:path');
 const { test } = require('node:test');
 const { Logger } = require('@nestjs/common');
 const { Test } = require('@nestjs/testing');
@@ -13,6 +15,8 @@ const { SessionPreparationService } = require('../dist/sessions/session-preparat
 const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.repository.js');
 const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
+
+const generatedSessionFile = sessionId => join(__dirname, '..', '.artifacts', 'generated-sessions', `${sessionId}.json`);
 
 const mockEnv = {
   LLM_TUTOR_MODEL: 'claude-tutor-fixture',
@@ -94,7 +98,11 @@ function makePassingReport(candidate) {
 }
 
 async function startTestServer(context, configureBuilder = builder => builder, options = {}) {
-  context.mock.method(Logger.prototype, 'log', options.onLog ?? (() => {}));
+  const experimentalSessions = [];
+  context.mock.method(Logger.prototype, 'log', entry => {
+    if (entry.event === 'learning-path.experimental-published') experimentalSessions.push(entry.sessionId);
+    options.onLog?.(entry);
+  });
   const builder = configureBuilder(Test.createTestingModule({ imports: [AppModule] }));
   const env = Object.entries(options.env ?? {}).map(([key, value]) => [key, value, process.env[key]]);
   let moduleRef;
@@ -115,6 +123,7 @@ async function startTestServer(context, configureBuilder = builder => builder, o
   context.after(async () => {
     await new Promise(resolve => server.close(resolve));
     await moduleRef.close();
+    await Promise.all(experimentalSessions.map(sessionId => rm(generatedSessionFile(sessionId), { force: true })));
   });
 
   return {
@@ -513,9 +522,27 @@ async function verifyCompleteInteraction(context, env, experimental) {
   assert.deepEqual(calls, preparationCalls);
   const experimentalPublications = logs.filter(entry => entry.event === 'learning-path.experimental-published');
   assert.equal(experimentalPublications.length, experimental ? 1 : 0);
+  const artifactPath = generatedSessionFile(sessionId);
+  let originalArtifact;
   if (experimental) {
     assert.equal(experimentalPublications[0].sessionId, sessionId);
     assert.equal(experimentalPublications[0].pedagogicalEvaluation, 'NOT_RUN');
+    originalArtifact = await readFile(artifactPath, 'utf8');
+    const { preparationStartedAt, publishedAt, metrics, ...artifact } = JSON.parse(originalArtifact);
+    assert.deepEqual(artifact, {
+      sessionId,
+      topic: 'Variables',
+      learningObjective: new CatalogService().getPreparationContext('sub_01', 'topic_01').learningObjective,
+      model: 'claude-tutor-fixture',
+      promptVersion: 'TutorPrompt-v3',
+      pedagogicalEvaluation: 'NOT_RUN',
+      ...candidate,
+    });
+    assert.ok(Number.isFinite(Date.parse(preparationStartedAt)));
+    assert.ok(Date.parse(publishedAt) >= Date.parse(preparationStartedAt));
+    assert.deepEqual([metrics.calls, metrics.retries, metrics.inputTokens, metrics.outputTokens], [1, 0, 10, 10]);
+  } else {
+    await assert.rejects(readFile(artifactPath, 'utf8'), { code: 'ENOENT' });
   }
 
   const repository = moduleRef.get(SESSION_REPOSITORY);
@@ -612,6 +639,7 @@ async function verifyCompleteInteraction(context, env, experimental) {
   await expectError(await advance({ questionId: 'q_01' }), 409, 'INVALID_SESSION_STATE');
   assert.deepEqual(snapshot(), stored);
   assert.deepEqual(calls, preparationCalls);
+  if (experimental) assert.equal(await readFile(artifactPath, 'utf8'), originalArtifact);
 }
 
 test('HTTP answers, advance and review complete the approved session without additional LLM calls', context =>

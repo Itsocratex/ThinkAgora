@@ -1,4 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
   LearningPathInput,
   PreparationResult,
@@ -7,6 +9,8 @@ import { TutoringService } from '../tutoring/tutoring.service';
 import { toApprovedLearningPath } from './domain/learning-path.types';
 import { SESSION_REPOSITORY } from './repositories/session.repository';
 import type { SessionRepository } from './repositories/session.repository';
+
+const generatedSessionsDirectory = join(__dirname, '..', '..', '.artifacts', 'generated-sessions');
 
 function isRetryableFailure(result: Extract<PreparationResult, { status: 'ERROR' }>): boolean {
   const { code, llmCode } = result.error;
@@ -61,7 +65,8 @@ export class SessionPreparationService {
     }
 
     const current = this.repository.findById(sessionId);
-    if (!current || current.status !== 'PREPARING' || current.activeOperation?.id !== operationId) {
+    const operation = current?.activeOperation;
+    if (!current || current.status !== 'PREPARING' || operation?.id !== operationId) {
       return;
     }
 
@@ -80,6 +85,25 @@ export class SessionPreparationService {
         operationId,
         pedagogicalEvaluation: 'NOT_RUN',
       });
+      try {
+        const artifact = {
+          sessionId,
+          preparationStartedAt: operation.startedAt,
+          publishedAt: new Date().toISOString(),
+          topic: input.topic,
+          learningObjective: input.learningObjective,
+          model: result.generation?.model ?? null,
+          promptVersion: result.generation?.promptVersion ?? null,
+          pedagogicalEvaluation: 'NOT_RUN',
+          metrics: result.metrics,
+          ...result.learningPath,
+        };
+        await mkdir(generatedSessionsDirectory, { recursive: true, mode: 0o700 });
+        await writeFile(join(generatedSessionsDirectory, `${sessionId}.json`),
+          `${JSON.stringify(artifact, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      } catch {
+        this.logger.warn({ event: 'learning-path.experimental-artifact-write-failed', sessionId });
+      }
     }
   }
 }

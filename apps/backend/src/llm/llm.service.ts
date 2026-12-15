@@ -130,6 +130,7 @@ export class LlmService {
       if (timer !== undefined) clearTimeout(timer);
       if (!settled) settle();
       const model = response?.model && /^claude-[a-z0-9-]+$/.test(response.model) ? response.model : config.model;
+      if (outcome === 'OK') budget.lastSuccessfulOutput = { model, promptVersion: request.promptVersion };
       if (diagnostics) {
         diagnostics.push({
           executionId: budget.executionId,

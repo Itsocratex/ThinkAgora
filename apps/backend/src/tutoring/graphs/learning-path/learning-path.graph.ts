@@ -123,7 +123,15 @@ export class LearningPathGraph {
         if (!state.candidate) return { result: errorResult('INVALID_CANDIDATE') };
         const structure = validation.validateCandidate(structuredClone(state.input), structuredClone(state.candidate));
         if (structure.valid && this.experimentalTutorOnly) {
-          return { structure, result: { status: 'EXPERIMENTAL', learningPath: state.candidate } as const };
+          return {
+            structure,
+            result: {
+              status: 'EXPERIMENTAL',
+              learningPath: state.candidate,
+              generation: state.budget.lastSuccessfulOutput,
+              metrics: state.budget.snapshot(),
+            } as const,
+          };
         }
         if (structure.valid) return { structure };
         const correction = correctionPlan(state, state.candidate, { diagnostics: structure.diagnostics });

@@ -7,6 +7,7 @@ const MAX_RETRIES = 1;
 
 export class LlmBudget {
   readonly executionId = randomUUID();
+  lastSuccessfulOutput: { model: string; promptVersion: string } | null = null;
   private readonly startedAt = performance.now();
   private calls = 0;
   private retries = 0;
