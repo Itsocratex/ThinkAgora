@@ -165,7 +165,8 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     );
   }
 
-  if (session.status === "ERROR" && session.error.operation === "GENERATE_LEARNING_PATH") {
+  // Cualquier ERROR muestra el mensaje del backend con "Cambiar tema": ninguna pantalla queda en blanco (#69, #70)
+  if (session.status === "ERROR") {
     return (
       <SesionShell
         session={session}

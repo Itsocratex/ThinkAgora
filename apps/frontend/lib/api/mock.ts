@@ -133,6 +133,24 @@ function buildSession(sessionId: string): Session {
       },
     };
   }
+    // Solo en el mock: "Condicionales" queda en ERROR sin operación (fallo interno del backend), para probar #70
+  if (state.topicId === "topic_02") {
+    return {
+      ...base,
+      status: "ERROR",
+      scenario: null,
+      progress: null,
+      currentQuestion: null,
+      answer: null,
+      feedback: null,
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "Ocurrió un error interno inesperado.",
+        retryable: false,
+        operation: null,
+      },
+    };
+  }
 
   if (state.completed) {
     return {
