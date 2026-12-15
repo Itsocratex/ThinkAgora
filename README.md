@@ -16,6 +16,39 @@ Los hostnames configurados son [qa-thinkagora.mateoyunga.dev](https://qa-thinkag
 
 La implementación actual valida la infraestructura y la comunicación entre servicios. El flujo de n8n es una prueba de conexión. El tutor y el procesamiento automático de archivos quedan pendientes de implementación.
 
+## Catálogo de temas
+
+`GET /subjects/sub_01/topics` devuelve HTTP 200 con los temas de Programación. Cada entrada tiene `id`, `name` y `description`.
+
+```json
+{
+  "topics": [
+    {
+      "id": "topic_01",
+      "name": "Variables",
+      "description": "¿Cómo guarda y actualiza un programa un dato que cambia mientras se ejecuta?"
+    },
+    {
+      "id": "topic_02",
+      "name": "Condicionales",
+      "description": "¿Cómo decide un programa qué camino tomar según una condición lógica?"
+    },
+    {
+      "id": "topic_03",
+      "name": "Bucles e interacción",
+      "description": "¿Cómo repite un programa un bloque de instrucciones sin duplicar código?"
+    },
+    {
+      "id": "topic_04",
+      "name": "Funciones y parámetros",
+      "description": "¿Cómo organizamos instrucciones reutilizables que reciben datos y devuelven un resultado?"
+    }
+  ]
+}
+```
+
+Variables es el único tema con material académico y preparación del recorrido en Sprint 1.
+
 ## Prueba local
 
 Ejecuta estos comandos en PowerShell desde la raíz del repositorio con Docker en marcha.

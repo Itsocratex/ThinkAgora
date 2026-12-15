@@ -39,11 +39,12 @@ function makeCandidate(questionCount = 6, optionsPerQuestion = 4) {
   };
 }
 
-test('CatalogService exposes Programación and Variables with authorized academic material', () => {
+test('CatalogService lists four topics for Programación and only Variables has preparation material', () => {
   const catalog = new CatalogService();
 
   assert.deepEqual(catalog.getSubjects(), [{ id: 'sub_01', name: 'Programación' }]);
-  assert.deepEqual(catalog.getTopics('sub_01'), [{ id: 'topic_01', name: 'Variables' }]);
+  const topicIds = catalog.getTopics('sub_01').map(topic => topic.id);
+  assert.deepEqual(topicIds, ['topic_01', 'topic_02', 'topic_03', 'topic_04']);
   assert.equal(catalog.getTopics('sub_unknown'), null);
 
   const context = catalog.getAcademicContext('sub_01', 'topic_01');
@@ -63,6 +64,11 @@ test('CatalogService exposes Programación and Variables with authorized academi
   assert.equal(prep.questionCount, 6);
   assert.equal(prep.optionsPerQuestion, 4);
   assert.equal(prep.narrativeTheme, 'Fútbol');
+  for (const topicId of ['topic_02', 'topic_03', 'topic_04']) {
+    assert.equal(catalog.hasTopic(topicId), true);
+    assert.equal(catalog.getAcademicContext('sub_01', topicId), null);
+    assert.equal(catalog.getPreparationContext('sub_01', topicId), null);
+  }
   assert.equal(catalog.getPreparationContext('sub_01', 'topic_unknown'), null);
 });
 

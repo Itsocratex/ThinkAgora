@@ -21,7 +21,7 @@ export class CatalogService {
     if (!this.hasSubject(subjectId)) return null;
     return CATALOG_TOPICS
       .filter(topic => topic.subjectId === subjectId)
-      .map(({ id, name }) => ({ id, name }));
+      .map(({ id, name, description }) => ({ id, name, description }));
   }
 
   hasTopic(topicId: string): boolean {
@@ -30,23 +30,19 @@ export class CatalogService {
 
   getAcademicContext(subjectId: string, topicId: string): AcademicContext | null {
     const topic = CATALOG_TOPICS.find(item => item.subjectId === subjectId && item.id === topicId);
-    if (!topic) return null;
-    return structuredClone(topic.academicContext);
+    if (!topic?.preparation) return null;
+    return structuredClone(topic.preparation.academicContext);
   }
 
   getPreparationContext(subjectId: string, topicId: string): TopicPreparationContext | null {
     const subject = CATALOG_SUBJECTS.find(item => item.id === subjectId);
     const topic = CATALOG_TOPICS.find(item => item.subjectId === subjectId && item.id === topicId);
-    if (!subject || !topic) return null;
+    if (!subject || !topic?.preparation) return null;
 
     return {
       subject: { id: subject.id, name: subject.name },
       topic: { id: topic.id, name: topic.name },
-      learningObjective: topic.learningObjective,
-      narrativeTheme: topic.narrativeTheme,
-      questionCount: topic.questionCount,
-      optionsPerQuestion: topic.optionsPerQuestion,
-      academicContext: structuredClone(topic.academicContext),
+      ...structuredClone(topic.preparation),
     };
   }
 }

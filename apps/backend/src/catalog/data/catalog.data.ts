@@ -1,14 +1,8 @@
-import type { AcademicContext, Subject } from '../types/catalog.types';
+import type { Subject, Topic, TopicPreparationContext } from '../types/catalog.types';
 
-export interface CatalogTopicRecord {
-  readonly id: string;
+interface CatalogTopicRecord extends Topic {
   readonly subjectId: string;
-  readonly name: string;
-  readonly learningObjective: string;
-  readonly narrativeTheme: string;
-  readonly questionCount: number;
-  readonly optionsPerQuestion: number;
-  readonly academicContext: AcademicContext;
+  readonly preparation?: Omit<TopicPreparationContext, 'subject' | 'topic'>;
 }
 
 const VARIABLES_FUNDAMENTALS_CONTENT = `# Variables y manejo de datos en programación
@@ -115,17 +109,38 @@ export const CATALOG_TOPICS: readonly CatalogTopicRecord[] = [
     id: 'topic_01',
     subjectId: 'sub_01',
     name: 'Variables',
-    learningObjective: 'Comprender cómo se representan y manipulan datos mediante variables.',
-    narrativeTheme: 'Fútbol',
-    questionCount: 6,
-    optionsPerQuestion: 4,
-    academicContext: {
-      sources: [
-        {
-          sourceId: 'variables-001',
-          content: VARIABLES_FUNDAMENTALS_CONTENT,
-        },
-      ],
+    description: '¿Cómo guarda y actualiza un programa un dato que cambia mientras se ejecuta?',
+    preparation: {
+      learningObjective: 'Comprender cómo se representan y manipulan datos mediante variables.',
+      narrativeTheme: 'Fútbol',
+      questionCount: 6,
+      optionsPerQuestion: 4,
+      academicContext: {
+        sources: [
+          {
+            sourceId: 'variables-001',
+            content: VARIABLES_FUNDAMENTALS_CONTENT,
+          },
+        ],
+      },
     },
+  },
+  {
+    id: 'topic_02',
+    subjectId: 'sub_01',
+    name: 'Condicionales',
+    description: '¿Cómo decide un programa qué camino tomar según una condición lógica?',
+  },
+  {
+    id: 'topic_03',
+    subjectId: 'sub_01',
+    name: 'Bucles e interacción',
+    description: '¿Cómo repite un programa un bloque de instrucciones sin duplicar código?',
+  },
+  {
+    id: 'topic_04',
+    subjectId: 'sub_01',
+    name: 'Funciones y parámetros',
+    description: '¿Cómo organizamos instrucciones reutilizables que reciben datos y devuelven un resultado?',
   },
 ];

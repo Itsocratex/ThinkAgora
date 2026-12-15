@@ -112,7 +112,7 @@ async function startTestServer(context, configureBuilder = builder => builder) {
   };
 }
 
-test('HTTP catalog endpoints return Programación and Variables and handle unknown subjects with 404', async (context) => {
+test('HTTP catalog returns the four public topics of Programación and rejects unknown subjects', async (context) => {
   const { baseUrl } = await startTestServer(context);
 
   const health = await fetch(`${baseUrl}/health`);
@@ -128,7 +128,28 @@ test('HTTP catalog endpoints return Programación and Variables and handle unkno
   const topicsRes = await fetch(`${baseUrl}/subjects/sub_01/topics`);
   assert.equal(topicsRes.status, 200);
   assert.deepEqual(await topicsRes.json(), {
-    topics: [{ id: 'topic_01', name: 'Variables' }],
+    topics: [
+      {
+        id: 'topic_01',
+        name: 'Variables',
+        description: '¿Cómo guarda y actualiza un programa un dato que cambia mientras se ejecuta?',
+      },
+      {
+        id: 'topic_02',
+        name: 'Condicionales',
+        description: '¿Cómo decide un programa qué camino tomar según una condición lógica?',
+      },
+      {
+        id: 'topic_03',
+        name: 'Bucles e interacción',
+        description: '¿Cómo repite un programa un bloque de instrucciones sin duplicar código?',
+      },
+      {
+        id: 'topic_04',
+        name: 'Funciones y parámetros',
+        description: '¿Cómo organizamos instrucciones reutilizables que reciben datos y devuelven un resultado?',
+      },
+    ],
   });
 
   const missingSubjectRes = await fetch(`${baseUrl}/subjects/sub_inexistente/topics`);
@@ -179,6 +200,20 @@ test('HTTP POST /sessions validates payload, subject existence and topic existen
     message: 'El tema solicitado no existe.',
   });
 
+  for (const topicId of ['topic_02', 'topic_03', 'topic_04']) {
+    const topicWithoutMaterial = await fetch(`${baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId }),
+    });
+    assert.equal(topicWithoutMaterial.status, 400);
+    assert.deepEqual(await topicWithoutMaterial.json(), {
+      statusCode: 400,
+      code: 'INVALID_REQUEST',
+      message: 'La solicitud contiene datos inválidos.',
+    });
+  }
+
   const missingSession = await fetch(`${baseUrl}/sessions/ses_inexistente`);
   assert.equal(missingSession.status, 404);
   assert.deepEqual(await missingSession.json(), {
@@ -210,16 +245,19 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
       .overrideProvider(LLM_PROVIDER).useValue(provider)
       .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
 
-  // 1. Discover subject & topic from HTTP catalog.
+  // 1. Discover the available topics and send only the final choice when continuing.
   const { subjects } = await (await fetch(`${baseUrl}/subjects`)).json();
   const { topics } = await (await fetch(`${baseUrl}/subjects/${subjects[0].id}/topics`)).json();
-  assert.equal(topics[0].name, 'Variables');
+  assert.ok(topics.some(topic => topic.name === 'Condicionales'));
+  const variables = topics.find(topic => topic.name === 'Variables');
+  assert.ok(variables);
+  assert.equal(llmCalls.length, 0);
 
   // 2. Create session -> immediate HTTP 202 PREPARING.
   const createRes = await fetch(`${baseUrl}/sessions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subjectId: subjects[0].id, topicId: topics[0].id }),
+    body: JSON.stringify({ subjectId: subjects[0].id, topicId: variables.id }),
   });
   assert.equal(createRes.status, 202);
   const created = await createRes.json();
@@ -232,6 +270,7 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
   assert.equal(preparingRes.headers.get('cache-control'), 'no-store');
   const preparingBody = await preparingRes.json();
   assert.equal(preparingBody.status, 'PREPARING');
+  assert.equal(preparingBody.topicId, variables.id);
   assert.equal(preparingBody.scenario, null);
   assert.equal(preparingBody.progress, null);
   assert.equal(preparingBody.currentQuestion, null);

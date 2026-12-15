@@ -6,6 +6,7 @@ export interface Subject {
 export interface Topic {
   readonly id: string;
   readonly name: string;
+  readonly description: string;
 }
 
 export interface AcademicSource {
@@ -19,7 +20,7 @@ export interface AcademicContext {
 
 export interface TopicPreparationContext {
   readonly subject: Subject;
-  readonly topic: Topic;
+  readonly topic: Pick<Topic, 'id' | 'name'>;
   readonly learningObjective: string;
   readonly narrativeTheme: string;
   readonly questionCount: number;
