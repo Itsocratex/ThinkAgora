@@ -63,9 +63,8 @@ test('an experimental valid output retains wire metadata, method and measured us
     { method: 'functionCalling', toolName: 'structured_response', includeRaw: true });
   assert.equal(attempt.provider.completion.stopReason, 'tool_use');
   assert.equal(attempt.provider.completion.messageId, 'msg_diagnostics');
-  assert.equal(attempt.provider.completion.stopSequence, null);
   assert.equal(attempt.provider.http.requestId, 'req_diagnostics');
-  assert.deepEqual(JSON.parse(attempt.provider.http.bodyText).content, tool(7));
+  assert.equal(attempt.provider.http.bodyText, undefined);
   assert.deepEqual(attempt.usage, {
     status: 'MEASURED', measured: { inputTokens: 21, outputTokens: 13 }, reservedOutputTokens: 100, accountedTokens: 34,
   });
@@ -74,7 +73,7 @@ test('an experimental valid output retains wire metadata, method and measured us
   assert.doesNotMatch(JSON.stringify(f.logs), /"answers"|bodyText|req_diagnostics/);
 });
 
-test('Zod mismatch records its path, code and message and makes no technical retry', async (context) => {
+test('Zod mismatch records only its path and code and makes no technical retry', async (context) => {
   const f = setup(context, async () => reply(tool(apiKey)));
   await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'INVALID_OUTPUT', retryable: false });
   assert.equal(f.fetch.mock.callCount(), 1);
@@ -85,29 +84,32 @@ test('Zod mismatch records its path, code and message and makes no technical ret
   assert.deepEqual(attempt.failure.issues.map(({ path, code }) => ({ path, code })), [
     { path: ['answers', 0, 'value'], code: 'invalid_type' },
   ]);
-  assert.match(attempt.failure.issues[0].message, /number/);
+  assert.equal(attempt.failure.issues[0].message, undefined);
   assert.equal(attempt.provider.completion.stopReason, 'tool_use');
-  assert.match(attempt.provider.http.bodyText, /\[REDACTED\]/);
-  assert.doesNotMatch(JSON.stringify(f.diagnostics), /sk-ant-fixture-private/);
+  assert.equal(attempt.provider.http.bodyText, undefined);
+  assert.deepEqual(f.logs[0].failure, attempt.failure);
+  assert.equal(f.logs[0].executionId, f.budget.executionId);
+  assert.equal(f.logs[0].attempt, 1);
+  assert.doesNotMatch(JSON.stringify({ logs: f.logs, diagnostics: f.diagnostics }), /sk-ant-fixture-private|bodyText/);
   assert.equal(attempt.usage.status, 'MEASURED');
 });
 
-test('a max_tokens stop retains the original body and is classified before parsing or Zod', async (context) => {
+test('a max_tokens stop is classified before parsing or Zod without retaining the body', async (context) => {
   const f = setup(context, async () => reply([{ type: 'text', text: 'respuesta incompleta' }], 'max_tokens'));
   await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'INVALID_OUTPUT' });
   const [attempt] = f.diagnostics;
   assert.deepEqual(attempt.failure, { stage: 'completion', reason: 'max_tokens' });
   assert.equal(attempt.provider.completion.stopReason, 'max_tokens');
-  assert.match(attempt.provider.http.bodyText, /respuesta incompleta/);
+  assert.doesNotMatch(JSON.stringify(attempt), /respuesta incompleta/);
   assert.equal(f.fetch.mock.callCount(), 1);
 });
 
 test('a missing tool call is a parsing failure even when includeRaw swallows the parser exception', async (context) => {
   const f = setup(context, async () => reply([{ type: 'text', text: 'sin llamada de herramienta' }], 'end_turn'));
-  await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'INVALID_OUTPUT' });
-  assert.deepEqual(f.diagnostics[0].failure, { stage: 'parsing', reason: 'NO_TOOL_CALL' });
-  assert.equal(f.diagnostics[0].provider.completion.stopReason, 'end_turn');
-  assert.match(f.diagnostics[0].provider.http.bodyText, /sin llamada/);
+  await assert.rejects(f.llm.generateStructured(request, f.budget), { code: 'INVALID_OUTPUT' });
+  assert.deepEqual(f.logs[0].failure, { stage: 'parsing', reason: 'NO_TOOL_CALL' });
+  assert.equal(f.logs[0].finishReason, 'end_turn');
+  assert.doesNotMatch(JSON.stringify(f.logs), /sin llamada/);
   assert.equal(f.fetch.mock.callCount(), 1);
 });
 
@@ -117,7 +119,7 @@ test('malformed successful HTTP JSON is distinguished from a provider rejection'
   }));
   await assert.rejects(f.llm.generateStructured(request, f.budget, f.diagnostics), { code: 'PROVIDER' });
   assert.deepEqual(f.diagnostics[0].failure, { stage: 'parsing', reason: 'INVALID_HTTP_JSON' });
-  assert.equal(f.diagnostics[0].provider.http.bodyText, '{"content":');
+  assert.equal(f.diagnostics[0].provider.http.bodyText, undefined);
   assert.equal(f.fetch.mock.callCount(), 1);
 });
 
@@ -140,6 +142,10 @@ test('no response on either timeout leaves usage unknown and records reserves di
   assert.equal(f.fetch.mock.callCount(), 2);
   assert.equal(f.budget.snapshot().retries, 1);
   assert.deepEqual(f.diagnostics.map(attempt => attempt.retry), [false, true]);
+  assert.deepEqual(f.logs.map(({ executionId, attempt, outcome }) => ({ executionId, attempt, outcome })), [
+    { executionId: f.budget.executionId, attempt: 1, outcome: 'TIMEOUT' },
+    { executionId: f.budget.executionId, attempt: 2, outcome: 'TIMEOUT' },
+  ]);
   for (const attempt of f.diagnostics) {
     assert.deepEqual(attempt.failure, { stage: 'provider', reason: 'TIMEOUT' });
     assert.equal(attempt.provider.http, undefined);

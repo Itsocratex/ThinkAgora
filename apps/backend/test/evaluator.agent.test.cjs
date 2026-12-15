@@ -268,7 +268,8 @@ test('Evaluator rejects malformed, incomplete or inconsistent reports as INVALID
       assert.equal(budget.snapshot().calls, 1);
       assert.equal(budget.snapshot().retries, 0);
       assert.equal(diagnostics.length, 1);
-      assert.equal(diagnostics[0].failure.stage, 'zod');
+      const structural = ['missing narrativeConsistency', 'non-binary criterion value'].includes(label);
+      assert.equal(diagnostics[0].failure.stage, structural ? 'zod' : 'cross_checks');
       assert.ok(diagnostics[0].failure.issues.length > 0);
     });
   }

@@ -187,4 +187,5 @@ export type PreparationErrorCode =
 
 export type PreparationResult =
   | { status: 'APPROVED'; learningPath: LearningPathCandidate; fallbackTargets: CorrectionTarget[] }
+  | { status: 'EXPERIMENTAL'; learningPath: LearningPathCandidate }
   | { status: 'ERROR'; error: { code: PreparationErrorCode; llmCode?: LlmErrorCode } };

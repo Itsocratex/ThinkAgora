@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type {
   LearningPathInput,
   PreparationResult,
@@ -19,6 +19,7 @@ function isRetryableFailure(result: Extract<PreparationResult, { status: 'ERROR'
 
 @Injectable()
 export class SessionPreparationService {
+  private readonly logger = new Logger(SessionPreparationService.name);
   private readonly inflight = new Map<string, Promise<void>>();
 
   constructor(
@@ -65,15 +66,20 @@ export class SessionPreparationService {
     }
 
     const expectedVersion = current.version;
-    const applied = result.status === 'APPROVED'
-      ? current.approveLearningPath(
+    const applied = result.status === 'ERROR'
+      ? current.failPreparation(operationId, isRetryableFailure(result))
+      : current.approveLearningPath(
         operationId,
-        toApprovedLearningPath(result.learningPath, result.fallbackTargets),
-      )
-      : current.failPreparation(operationId, isRetryableFailure(result));
+        toApprovedLearningPath(result.learningPath, result.status === 'APPROVED' ? result.fallbackTargets : []),
+      );
 
-    if (applied) {
-      this.repository.update(current, expectedVersion);
+    if (applied && this.repository.update(current, expectedVersion) && result.status === 'EXPERIMENTAL') {
+      this.logger.log({
+        event: 'learning-path.experimental-published',
+        sessionId,
+        operationId,
+        pedagogicalEvaluation: 'NOT_RUN',
+      });
     }
   }
 }

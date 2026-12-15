@@ -246,17 +246,38 @@ test('Nest resolves TutorAgent and LearningPathGraph can use it as its Tutor col
   }
 });
 
-test('Tutor normalizes nulls only on the correct answer and leaves the provider response intact', async (context) => {
+test('Tutor normalizes absent-value placeholders on the correct answer and preserves the provider response', async (context) => {
   const raw = structuredClone(candidate);
   const correct = raw.questions[0].options[0];
-  correct.possibleMisconception = null;
-  correct.feedback = null;
   const { tutor, llm, calls } = fixture(context, () => raw);
 
-  assert.deepEqual(await tutor.generateLearningPath(input, llm.createBudget()), candidate);
-  assert.equal(correct.possibleMisconception, null);
-  assert.equal(correct.feedback, null);
-  assert.equal(calls.length, 1);
+  for (const value of [null, '', ' \t\n ']) {
+    correct.possibleMisconception = value;
+    correct.feedback = value;
+    assert.deepEqual(await tutor.generateLearningPath(input, llm.createBudget()), candidate);
+    assert.equal(correct.possibleMisconception, value);
+    assert.equal(correct.feedback, value);
+  }
+  assert.equal(calls.length, 3);
+});
+
+test('Tutor normalization preserves non-empty content and requires an unambiguous correct option', () => {
+  const raw = structuredClone(candidate);
+  const [question] = raw.questions;
+  const [first, second] = question.options;
+  Object.assign(first, { feedback: ' Texto válido. ', possibleMisconception: ' Contenido válido. ' });
+  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
+
+  first.feedback = '';
+  question.correctOptionId = 'missing';
+  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
+  question.correctOptionId = '  ';
+  first.id = '  ';
+  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
+  question.correctOptionId = 'A';
+  first.id = 'A';
+  second.id = 'A';
+  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
 });
 
 test('the correct answer can omit both distractor fields', async (context) => {
@@ -265,14 +286,14 @@ test('the correct answer can omit both distractor fields', async (context) => {
   assert.deepEqual(result.questions[0].options[0], { id: 'A', text: 'Duplicar las dos cantidades.' });
 });
 
-test('incorrect alternatives reject null and missing fields without a retry', async (context) => {
+test('incorrect alternatives reject missing, null, empty and whitespace fields without a retry', async (context) => {
   for (const field of ['possibleMisconception', 'feedback']) {
-    for (const missing of [false, true]) {
-      await context.test(field + (missing ? ' omitted' : ' null'), async (subtest) => {
+    for (const [label, value] of [['omitted', undefined], ['null', null], ['empty', ''], ['whitespace', ' \t\n ']]) {
+      await context.test(`${field} ${label}`, async (subtest) => {
         const output = structuredClone(candidate);
         const distractor = output.questions[0].options[1];
-        if (missing) delete distractor[field];
-        else distractor[field] = null;
+        if (value === undefined) delete distractor[field];
+        else distractor[field] = value;
 
         const { tutor, llm, calls } = fixture(subtest, () => output);
         const budget = llm.createBudget();
@@ -290,8 +311,8 @@ test('incorrect alternatives reject null and missing fields without a retry', as
 test('complete question corrections take the same normalization path and still reject incomplete distractors', async (context) => {
   const replacementQuestion = structuredClone(candidate.questions[0]);
   const correct = replacementQuestion.options[0];
-  correct.feedback = null;
-  correct.possibleMisconception = null;
+  correct.feedback = '';
+  correct.possibleMisconception = ' \t ';
   const output = { feedbackReplacements: [], questionReplacements: [replacementQuestion] };
   const { tutor, llm, calls } = fixture(context, () => output);
   const correction = {
@@ -301,8 +322,34 @@ test('complete question corrections take the same normalization path and still r
 
   assert.deepEqual(await tutor.correctLearningPath(correction, llm.createBudget()),
     { feedbackReplacements: [], questionReplacements: [candidate.questions[0]] });
-  delete replacementQuestion.options[1].feedback;
-  await assert.rejects(tutor.correctLearningPath(correction, llm.createBudget()), { code: 'INVALID_OUTPUT' });
+  assert.equal(correct.feedback, '');
+  assert.equal(correct.possibleMisconception, ' \t ');
+  const [, distractor] = replacementQuestion.options;
+  for (const value of [undefined, null, '', '  ']) {
+    if (value === undefined) delete distractor.feedback;
+    else distractor.feedback = value;
+    const budget = llm.createBudget();
+    await assert.rejects(tutor.correctLearningPath(correction, budget), { code: 'INVALID_OUTPUT' });
+    assert.equal(budget.snapshot().retries, 0);
+  }
+  assert.equal(calls.length, 5);
+});
+
+test('feedback-only corrections reject empty or whitespace feedback', async (context) => {
+  const replacement = { questionId: 'q1', optionId: 'B', feedback: '' };
+  const { tutor, llm, calls } = fixture(context, () => ({
+    feedbackReplacements: [replacement], questionReplacements: [],
+  }));
+  const correction = {
+    mode: 'TARGETED', learningPathInput: input, candidate,
+    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }], issues: [finding],
+  };
+  for (const value of ['', ' \t\n ']) {
+    replacement.feedback = value;
+    const budget = llm.createBudget();
+    await assert.rejects(tutor.correctLearningPath(correction, budget), { code: 'INVALID_OUTPUT' });
+    assert.equal(budget.snapshot().retries, 0);
+  }
   assert.equal(calls.length, 2);
 });
 

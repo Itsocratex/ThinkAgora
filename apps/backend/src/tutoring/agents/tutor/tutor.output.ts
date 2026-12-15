@@ -20,7 +20,8 @@ function normalizeQuestions(output: unknown, field: QuestionField): unknown {
   return {
     ...output,
     [field]: questions.map(question => {
-      if (!isRecord(question) || typeof question.correctOptionId !== 'string' || !Array.isArray(question.options)) {
+      if (!isRecord(question) || typeof question.correctOptionId !== 'string'
+        || question.correctOptionId.trim().length === 0 || !Array.isArray(question.options)) {
         return question;
       }
       const options = question.options;
@@ -34,7 +35,10 @@ function normalizeQuestions(output: unknown, field: QuestionField): unknown {
           if (!matchesCorrect(option)) return option;
           const normalized = { ...option };
           for (const key of distractorFields) {
-            if (normalized[key] === null) delete normalized[key];
+            const value = normalized[key];
+            if (value === null || (typeof value === 'string' && value.trim().length === 0)) {
+              delete normalized[key];
+            }
           }
           return normalized;
         }),

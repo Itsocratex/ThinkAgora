@@ -240,7 +240,9 @@ export function validateEvaluationReport(
 export function evaluationReportSchemaFor(candidate: LearningPathCandidate) {
   return evaluationResultSchema.superRefine((report, context) => {
     for (const violation of findEvaluationReportViolations(candidate, report)) {
-      context.addIssue({ code: 'custom', path: violation.path, message: violation.message });
+      context.addIssue({
+        code: 'custom', path: violation.path, message: violation.message, params: { reportCrossCheck: true },
+      });
     }
   });
 }

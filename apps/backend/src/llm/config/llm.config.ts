@@ -19,7 +19,7 @@ export class LlmConfig {
 
   executionLimits() {
     return {
-      timeoutMs: this.positiveInteger('LLM_EXECUTION_TIMEOUT_MS', 90_000, 90_000),
+      timeoutMs: this.positiveInteger('LLM_EXECUTION_TIMEOUT_MS', 90_000, 240_000),
       maxTokens: this.positiveInteger('LLM_EXECUTION_MAX_TOKENS'),
     };
   }

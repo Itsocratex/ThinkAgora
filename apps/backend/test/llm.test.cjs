@@ -176,8 +176,27 @@ test('authentication and invalid configuration fail without retries', async (con
     error.code === 'AUTHENTICATION' && !error.message.includes('sensitive'));
   assert.equal(budget.snapshot().retries, 0);
   assert.throws(() => new LlmConfig({}).forAgent('tutor'), { code: 'CONFIGURATION' });
-  assert.throws(() => new LlmConfig({ ...environment, LLM_EXECUTION_TIMEOUT_MS: '90001' }).executionLimits(),
+  assert.throws(() => new LlmConfig({ ...environment, LLM_EXECUTION_TIMEOUT_MS: '240001' }).executionLimits(),
     { code: 'CONFIGURATION' });
+});
+
+test('the preparation timeout keeps its default and accepts the provisional local maximum', () => {
+  assert.equal(new LlmConfig(environment).executionLimits().timeoutMs, 90_000);
+  assert.deepEqual(new LlmConfig({
+    ...environment, LLM_EXECUTION_TIMEOUT_MS: '240000', LLM_EXECUTION_MAX_TOKENS: '60000',
+  }).executionLimits(), { timeoutMs: 240_000, maxTokens: 60_000 });
+});
+
+test('normal validation diagnostics mask paths outside the schema and custom error text', async (context) => {
+  const entries = [];
+  context.mock.method(Logger.prototype, 'log', entry => entries.push(entry));
+  const service = new LlmService(new MockLlmProvider(() => response), new LlmConfig(environment));
+  const schema = request.schema.superRefine((value, ctx) => {
+    ctx.addIssue({ code: 'custom', path: ['answer', 'private-field-name'], message: `secret value ${value.answer}` });
+  });
+  await assert.rejects(service.generateStructured({ ...request, schema }, service.createBudget()), { code: 'INVALID_OUTPUT' });
+  assert.deepEqual(entries[0].failure.issues, [{ path: ['answer', '[redacted]'], code: 'custom' }]);
+  assert.doesNotMatch(JSON.stringify(entries), /private-field-name|secret value/);
 });
 
 function anthropicToolResponse(output) {

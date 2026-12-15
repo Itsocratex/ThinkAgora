@@ -7,6 +7,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 
 const runner = require('../scripts/run-evaluator-experiment.cjs');
+const { TUTOR_PROMPT_VERSION } = require('../dist/tutoring/agents/tutor/prompts/tutor.prompt.js');
 
 const BACKEND_ROOT = path.resolve(__dirname, '..');
 const RUNNER_SCRIPT = path.join(BACKEND_ROOT, 'scripts', 'run-evaluator-experiment.cjs');
@@ -233,7 +234,7 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
   assert.equal(valArt.comparison.collateralChanges[0].criterion, 'usefulness');
 
   // 4. Separate models, prompt versions, rubric version, and no raw diagnostics without --diagnostics.
-  assert.equal(tutorArt.promptVersion, 'TutorPrompt-v1');
+  assert.equal(tutorArt.promptVersion, TUTOR_PROMPT_VERSION);
   assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v1');
   assert.equal(evalOutArt.rubricVersion, 'D11.5-v1');
   assert.notEqual(summary.models.tutor.effective, summary.models.evaluator.effective);
