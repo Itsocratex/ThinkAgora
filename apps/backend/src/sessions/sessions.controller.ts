@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { HttpApiError } from '../http/http-api-error';
-import { createSessionRequestSchema } from './dto/session.dto';
+import { createSessionRequestSchema, submitAnswerRequestSchema } from './dto/session.dto';
 import type {
   PreparingSessionResponseDto,
   SessionResponseDto,
@@ -24,5 +24,13 @@ export class SessionsController {
       throw new HttpApiError(400, 'INVALID_REQUEST', 'La solicitud contiene datos inválidos.');
     }
     return this.sessions.getSession(sessionId);
+  }
+
+  submitAnswer(sessionId: string, rawBody: unknown): SessionResponseDto {
+    const parsed = submitAnswerRequestSchema.safeParse(rawBody);
+    if (!sessionId.trim() || !parsed.success) {
+      throw new HttpApiError(400, 'INVALID_REQUEST', 'La solicitud contiene datos inválidos.');
+    }
+    return this.sessions.submitAnswer(sessionId, parsed.data.questionId, parsed.data.optionId);
   }
 }

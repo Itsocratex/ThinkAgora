@@ -144,6 +144,24 @@ async function handleRequest(
       return;
     }
 
+    const answersMatch = /^\/sessions\/([^/]+)\/answers$/.exec(pathname);
+    if (answersMatch) {
+      if (method !== 'POST') {
+        sendJson(
+          response,
+          405,
+          { statusCode: 405, code: 'INVALID_REQUEST', message: 'Método HTTP no permitido.' },
+          { ...corsHeaders, Allow: 'POST' },
+        );
+        return;
+      }
+      const sessionId = decodeSegment(answersMatch[1]);
+      const body = await readJsonBody(request);
+      const session = sessionsController.submitAnswer(sessionId, body);
+      sendJson(response, 200, session, { ...corsHeaders, 'Cache-Control': 'no-store' });
+      return;
+    }
+
     const sessionMatch = /^\/sessions\/([^/]+)$/.exec(pathname);
     if (sessionMatch) {
       if (method !== 'GET') {

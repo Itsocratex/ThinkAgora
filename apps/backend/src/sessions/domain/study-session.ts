@@ -21,6 +21,14 @@ export interface SessionFeedback {
   readonly text: string;
 }
 
+const CONFIRMATION_FEEDBACK: SessionFeedback = {
+  type: 'CONFIRMATION',
+  text: 'Elegiste la opción que describe con mayor precisión el concepto.',
+};
+
+type SubmitAnswerResult = 'RECORDED' | 'ANSWER_ALREADY_REGISTERED' | 'INVALID_SESSION_STATE'
+  | 'INVALID_OPTION' | 'INVALID_LEARNING_PATH';
+
 export interface SessionError {
   readonly code: string;
   readonly message: string;
@@ -132,6 +140,33 @@ export class StudySession {
       operation: 'GENERATE_LEARNING_PATH',
     };
     return true;
+  }
+
+  submitAnswer(questionId: string, optionId: string): SubmitAnswerResult {
+    if (this.state.currentAnswer?.questionId === questionId) {
+      return 'ANSWER_ALREADY_REGISTERED';
+    }
+    if (this.state.status !== 'AWAITING_ANSWER' || this.state.currentAnswer) {
+      return 'INVALID_SESSION_STATE';
+    }
+
+    const index = this.state.currentQuestionIndex;
+    const question = index === null ? undefined : this.state.learningPath?.questions[index];
+    if (!question) return 'INVALID_LEARNING_PATH';
+    if (question.id !== questionId) return 'INVALID_SESSION_STATE';
+
+    const option = question.options.find(item => item.id === optionId);
+    if (!option) return 'INVALID_OPTION';
+
+    const isCorrect = option.id === question.correctOptionId;
+    const feedback = isCorrect ? CONFIRMATION_FEEDBACK : option.feedback;
+    if (!feedback) return 'INVALID_LEARNING_PATH';
+
+    this.state.currentAnswer = { questionId, selectedOptionId: option.id, isCorrect };
+    this.state.currentFeedback = { type: feedback.type, text: feedback.text };
+    this.state.answeredQuestionsCount += 1;
+    this.state.status = 'FEEDBACK_READY';
+    return 'RECORDED';
   }
 
   snapshot(): StudySessionState {
