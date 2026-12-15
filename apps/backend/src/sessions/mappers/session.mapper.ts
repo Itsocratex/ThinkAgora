@@ -1,7 +1,16 @@
 import type { StudySession } from '../domain/study-session';
+import type { LearningPathQuestion } from '../domain/learning-path.types';
 import type { PublicQuestionDto, SessionResponseDto } from '../dto/session.dto';
 
 export class SessionMapper {
+  static toPublicQuestion(question: LearningPathQuestion): PublicQuestionDto {
+    return {
+      id: question.id,
+      statement: question.statement,
+      options: question.options.map(({ id, text }) => ({ id, text })),
+    };
+  }
+
   static toDto(session: StudySession): SessionResponseDto {
     const base = {
       sessionId: session.id,
@@ -80,14 +89,7 @@ export class SessionMapper {
 
     const index = session.currentQuestionIndex ?? 0;
     const activeQuestion = learningPath.questions[index];
-    const currentQuestion: PublicQuestionDto | null = activeQuestion
-      ? {
-        id: activeQuestion.id,
-        statement: activeQuestion.statement,
-        // Never expose correctOptionId, academicJustification, possibleMisconception or unselected feedback.
-        options: activeQuestion.options.map(({ id, text }) => ({ id, text })),
-      }
-      : null;
+    const currentQuestion = activeQuestion ? this.toPublicQuestion(activeQuestion) : null;
 
     return {
       ...base,

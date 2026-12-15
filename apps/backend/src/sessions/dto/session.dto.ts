@@ -21,6 +21,8 @@ export const submitAnswerRequestSchema = z.strictObject({
   optionId: z.string().min(1),
 });
 
+export const advanceSessionRequestSchema = submitAnswerRequestSchema.pick({ questionId: true });
+
 export interface PreparingSessionResponseDto {
   sessionId: string;
   status: 'PREPARING';
@@ -35,6 +37,12 @@ export interface PublicQuestionDto {
   id: string;
   statement: string;
   options: PublicOptionDto[];
+}
+
+export interface QuestionReviewDto {
+  question: PublicQuestionDto;
+  answer: StudentAnswer;
+  feedback: SessionFeedback;
 }
 
 export interface PublicScenarioDto {

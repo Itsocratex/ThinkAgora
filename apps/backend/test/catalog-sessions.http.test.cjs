@@ -475,6 +475,119 @@ test('HTTP POST /sessions/:sessionId/answers records exactly one answer and retu
   });
 });
 
+test('HTTP answers, advance and review complete the approved session without additional LLM calls', async (context) => {
+  const candidate = makeSixQuestionCandidate();
+  const report = makePassingReport(candidate);
+  const calls = [];
+  const provider = new MockLlmProvider(async ({ agent }) => {
+    calls.push(agent);
+    return { output: agent === 'tutor' ? candidate : report, usage: { inputTokens: 10, outputTokens: 10 } };
+  });
+  const { baseUrl, preparation, moduleRef } = await startTestServer(context, builder =>
+    builder
+      .overrideProvider(LLM_PROVIDER).useValue(provider)
+      .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+  const created = await fetch(`${baseUrl}/sessions`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+  });
+  assert.equal(created.status, 202);
+  const { sessionId } = await created.json();
+  await preparation.waitForPreparation(sessionId);
+  assert.deepEqual(calls, ['tutor', 'evaluator']);
+
+  const repository = moduleRef.get(SESSION_REPOSITORY);
+  const snapshot = () => repository.findById(sessionId).snapshot();
+  const sessionUrl = `${baseUrl}/sessions/${sessionId}`;
+  const review = questionId => fetch(`${sessionUrl}/questions/${questionId}`);
+  const advance = (body, url = sessionUrl) => fetch(`${url}/advance`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  async function expectError(response, status, code) {
+    assert.equal(response.status, status);
+    const body = await response.json();
+    assert.equal(body.statusCode, status);
+    assert.equal(body.code, code);
+  }
+
+  let session = await (await fetch(sessionUrl)).json();
+  let stored = snapshot();
+  await expectError(await advance({ questionId: 'q_01' }), 409, 'INVALID_SESSION_STATE');
+  await expectError(await advance({}), 400, 'INVALID_REQUEST');
+  await expectError(await advance({ questionId: 'q_01', next: 'q_03' }), 400, 'INVALID_REQUEST');
+  await expectError(await advance({ questionId: 'q_01' }, `${baseUrl}/sessions/missing`), 404, 'SESSION_NOT_FOUND');
+  await expectError(await review('q_01'), 404, 'RESOURCE_NOT_FOUND');
+  await expectError(await fetch(`${baseUrl}/sessions/missing/questions/q_01`), 404, 'SESSION_NOT_FOUND');
+  assert.deepEqual(snapshot(), stored);
+
+  const responses = [];
+  for (const [index, question] of candidate.questions.entries()) {
+    assert.equal(session.status, 'AWAITING_ANSWER');
+    assert.deepEqual(session.currentQuestion, {
+      id: question.id, statement: question.statement, options: question.options.map(({ id, text }) => ({ id, text })),
+    });
+    assert.deepEqual(session.progress, {
+      currentQuestion: index + 1, answeredQuestions: index, totalQuestions: candidate.questions.length,
+    });
+    const answerResult = await postAnswer(baseUrl, sessionId, { questionId: question.id, optionId: index % 2 ? 'B' : 'A' });
+    assert.equal(answerResult.status, 200);
+    const confirmed = await answerResult.json();
+    assert.equal(confirmed.status, 'FEEDBACK_READY');
+    const { answer, feedback } = confirmed;
+    responses.push({ question: confirmed.currentQuestion, answer, feedback });
+    stored = snapshot();
+
+    const nextQuestion = candidate.questions[index + 1];
+    if (nextQuestion) {
+      await expectError(await advance({ questionId: nextQuestion.id }), 409, 'INVALID_SESSION_STATE');
+      await expectError(await review(nextQuestion.id), 404, 'RESOURCE_NOT_FOUND');
+    }
+    const previous = candidate.questions[index - 1];
+    if (previous) {
+      await expectError(await advance({ questionId: previous.id }), 409, 'INVALID_SESSION_STATE');
+      await expectError(await postAnswer(baseUrl, sessionId, { questionId: previous.id, optionId: 'D' }), 409, 'ANSWER_ALREADY_REGISTERED');
+    }
+    assert.deepEqual(snapshot(), stored);
+
+    let advanced;
+    if (index === 0) {
+      const competing = await Promise.all([advance({ questionId: question.id }), advance({ questionId: question.id })]);
+      assert.deepEqual(competing.map(response => response.status).sort(), [200, 409]);
+      await expectError(competing.find(response => response.status === 409), 409, 'INVALID_SESSION_STATE');
+      advanced = competing.find(response => response.status === 200);
+    } else {
+      advanced = await advance({ questionId: question.id });
+    }
+    assert.equal(advanced.status, 200);
+    assert.equal(advanced.headers.get('cache-control'), 'no-store');
+    session = await advanced.json();
+    assert.deepEqual(session, await (await fetch(sessionUrl)).json());
+    assert.equal(session.answer, null);
+    assert.equal(session.feedback, null);
+    assert.equal(session.error, null);
+    const after = snapshot();
+    assert.equal(after.version, stored.version + 1);
+    assert.deepEqual(after.previousResponses, responses.map(({ answer, feedback }) => ({ answer, feedback })));
+    await expectError(await advance({ questionId: question.id }), 409, 'INVALID_SESSION_STATE');
+    const reviewed = await review(question.id);
+    assert.equal(reviewed.status, 200);
+    assert.equal(reviewed.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await reviewed.json(), responses[index]);
+    assert.deepEqual(snapshot(), after);
+  }
+
+  assert.equal(session.status, 'COMPLETED');
+  assert.equal(session.currentQuestion, null);
+  assert.deepEqual(session.progress, { currentQuestion: null, answeredQuestions: responses.length, totalQuestions: responses.length });
+  stored = snapshot();
+  assert.equal(stored.currentQuestionIndex, null);
+  assert.deepEqual(await (await review('q_01')).json(), responses[0]);
+  await expectError(await review('q_unknown'), 404, 'RESOURCE_NOT_FOUND');
+  await expectError(await advance({ questionId: 'q_01' }), 409, 'INVALID_SESSION_STATE');
+  assert.deepEqual(snapshot(), stored);
+  assert.deepEqual(calls, ['tutor', 'evaluator']);
+});
+
 test('Wired TutoringModule supports targeted correction, enforces 1-round limit, applies isolated feedback fallback and rejects unrecoverable or invalid reports', async (context) => {
   const candidate = makeSixQuestionCandidate();
 

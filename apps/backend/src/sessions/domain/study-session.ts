@@ -21,6 +21,11 @@ export interface SessionFeedback {
   readonly text: string;
 }
 
+interface ConfirmedResponse {
+  readonly answer: StudentAnswer;
+  readonly feedback: SessionFeedback;
+}
+
 const CONFIRMATION_FEEDBACK: SessionFeedback = {
   type: 'CONFIRMATION',
   text: 'Elegiste la opción que describe con mayor precisión el concepto.',
@@ -50,6 +55,7 @@ export interface StudySessionState {
   answeredQuestionsCount: number;
   currentAnswer: StudentAnswer | null;
   currentFeedback: SessionFeedback | null;
+  previousResponses: ConfirmedResponse[];
   error: SessionError | null;
 }
 
@@ -85,6 +91,7 @@ export class StudySession {
       answeredQuestionsCount: 0,
       currentAnswer: null,
       currentFeedback: null,
+      previousResponses: [],
       error: null,
     });
   }
@@ -108,6 +115,14 @@ export class StudySession {
   get currentAnswer(): StudentAnswer | null { return this.state.currentAnswer; }
   get currentFeedback(): SessionFeedback | null { return this.state.currentFeedback; }
   get error(): SessionError | null { return this.state.error; }
+
+  getConfirmedResponse(questionId: string): ConfirmedResponse | undefined {
+    const { currentAnswer, currentFeedback, previousResponses } = this.state;
+    if (currentAnswer?.questionId === questionId && currentFeedback) {
+      return { answer: currentAnswer, feedback: currentFeedback };
+    }
+    return previousResponses.find(({ answer }) => answer.questionId === questionId);
+  }
 
   approveLearningPath(operationId: string, learningPath: LearningPath): boolean {
     if (this.state.status !== 'PREPARING' || this.state.activeOperation?.id !== operationId) {
@@ -143,7 +158,8 @@ export class StudySession {
   }
 
   submitAnswer(questionId: string, optionId: string): SubmitAnswerResult {
-    if (this.state.currentAnswer?.questionId === questionId) {
+    if (this.state.currentAnswer?.questionId === questionId
+      || this.state.previousResponses.some(({ answer }) => answer.questionId === questionId)) {
       return 'ANSWER_ALREADY_REGISTERED';
     }
     if (this.state.status !== 'AWAITING_ANSWER' || this.state.currentAnswer) {
@@ -167,6 +183,40 @@ export class StudySession {
     this.state.answeredQuestionsCount += 1;
     this.state.status = 'FEEDBACK_READY';
     return 'RECORDED';
+  }
+
+  advance(questionId: string): 'ADVANCED' | 'INVALID_SESSION_STATE' | 'INCONSISTENT_SESSION' {
+    if (this.state.status !== 'FEEDBACK_READY') return 'INVALID_SESSION_STATE';
+
+    const { currentQuestionIndex: index, learningPath, currentAnswer, currentFeedback, previousResponses } = this.state;
+    const question = index === null ? undefined : learningPath?.questions[index];
+    if (question && question.id !== questionId) return 'INVALID_SESSION_STATE';
+    if (index === null || !learningPath || !question || currentAnswer?.questionId !== questionId || !currentFeedback
+      || previousResponses.length !== index || this.state.answeredQuestionsCount !== index + 1) {
+      return this.failConsistency();
+    }
+
+    const nextIndex = index + 1;
+    const completed = nextIndex === learningPath.questions.length;
+    if (!completed && !learningPath.questions[nextIndex]) return this.failConsistency();
+
+    previousResponses.push({ answer: currentAnswer, feedback: currentFeedback });
+    this.state.currentAnswer = null;
+    this.state.currentFeedback = null;
+    this.state.currentQuestionIndex = completed ? null : nextIndex;
+    this.state.status = completed ? 'COMPLETED' : 'AWAITING_ANSWER';
+    return 'ADVANCED';
+  }
+
+  private failConsistency(): 'INCONSISTENT_SESSION' {
+    this.state.status = 'ERROR';
+    this.state.error = {
+      code: 'INTERNAL_ERROR',
+      message: 'Ocurrió un error interno inesperado.',
+      retryable: false,
+      operation: null,
+    };
+    return 'INCONSISTENT_SESSION';
   }
 
   snapshot(): StudySessionState {

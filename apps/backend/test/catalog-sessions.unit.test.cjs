@@ -105,6 +105,32 @@ test('StudySession enforces operation identity and InMemorySessionRepository enf
   assert.equal(finalSession.version, 2);
 });
 
+test('StudySession completes a one-question path and keeps the final confirmed response', () => {
+  const session = StudySession.createPreparing({
+    id: 'ses_single', subjectId: 'sub_01', topicId: 'topic_01', operationId: 'op_1',
+    startedAt: '2026-12-14T00:00:00.000Z',
+  });
+  assert.equal(session.approveLearningPath('op_1', toApprovedLearningPath(makeCandidate(1), [])), true);
+  assert.equal(session.submitAnswer('q_01', 'B'), 'RECORDED');
+  const confirmed = session.getConfirmedResponse('q_01');
+  const broken = StudySession.fromSnapshot({ ...session.snapshot(), currentFeedback: null });
+  assert.equal(broken.advance('q_01'), 'INCONSISTENT_SESSION');
+  assert.equal(broken.status, 'ERROR');
+  assert.equal(broken.currentQuestionIndex, 0);
+  assert.deepEqual(broken.currentAnswer, confirmed.answer);
+  assert.equal(broken.error.retryable, false);
+  assert.equal(broken.error.operation, null);
+
+  assert.equal(session.advance('q_01'), 'ADVANCED');
+  assert.equal(session.status, 'COMPLETED');
+  assert.equal(session.currentQuestionIndex, null);
+  assert.deepEqual(session.getConfirmedResponse('q_01'), confirmed);
+  assert.deepEqual(SessionMapper.toDto(session).progress, {
+    currentQuestion: null, answeredQuestions: 1, totalQuestions: 1,
+  });
+  assert.equal(session.advance('q_01'), 'INVALID_SESSION_STATE');
+});
+
 test('SessionMapper projects AWAITING_ANSWER without leaking solutions, justifications, feedback or future questions', () => {
   const session = StudySession.createPreparing({
     id: 'ses_mapper_01',

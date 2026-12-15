@@ -144,8 +144,8 @@ async function handleRequest(
       return;
     }
 
-    const answersMatch = /^\/sessions\/([^/]+)\/answers$/.exec(pathname);
-    if (answersMatch) {
+    const sessionCommandMatch = /^\/sessions\/([^/]+)\/(answers|advance)$/.exec(pathname);
+    if (sessionCommandMatch) {
       if (method !== 'POST') {
         sendJson(
           response,
@@ -155,10 +155,28 @@ async function handleRequest(
         );
         return;
       }
-      const sessionId = decodeSegment(answersMatch[1]);
+      const sessionId = decodeSegment(sessionCommandMatch[1]);
       const body = await readJsonBody(request);
-      const session = sessionsController.submitAnswer(sessionId, body);
+      const session = sessionCommandMatch[2] === 'answers'
+        ? sessionsController.submitAnswer(sessionId, body)
+        : sessionsController.advance(sessionId, body);
       sendJson(response, 200, session, { ...corsHeaders, 'Cache-Control': 'no-store' });
+      return;
+    }
+
+    const reviewMatch = /^\/sessions\/([^/]+)\/questions\/([^/]+)$/.exec(pathname);
+    if (reviewMatch) {
+      if (method !== 'GET') {
+        sendJson(
+          response,
+          405,
+          { statusCode: 405, code: 'INVALID_REQUEST', message: 'Método HTTP no permitido.' },
+          { ...corsHeaders, Allow: 'GET' },
+        );
+        return;
+      }
+      const review = sessionsController.getQuestionReview(decodeSegment(reviewMatch[1]), decodeSegment(reviewMatch[2]));
+      sendJson(response, 200, review, { ...corsHeaders, 'Cache-Control': 'no-store' });
       return;
     }
 
