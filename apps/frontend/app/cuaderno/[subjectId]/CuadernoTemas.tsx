@@ -6,8 +6,10 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
 import { TopicCard } from "@/components/notebook/TopicCard";
 import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { createSession, getSubjects, getTopics, type Subject, type Topic } from "@/lib/api";
 import { getSesionesLocales, guardarSesionLocal, sesionesParaSidebar, type SesionLocal } from "@/lib/sesiones-locales";
+import { useFallo } from "@/lib/use-fallo";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import styles from "./CuadernoTemas.module.css";
@@ -22,6 +24,7 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
   const [topics, setTopics] = useState<Topic[]>([]);
   const [creating, setCreating] = useState(false);
   const [sesiones, setSesiones] = useState<SesionLocal[]>([]);
+  const { fallo, intentar } = useFallo();
 
   useEffect(() => {
     let cancelled = false;
@@ -34,11 +37,11 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
       setSesiones(getSesionesLocales(subjectId));
     }
 
-    load();
+    intentar("No pudimos cargar el cuaderno", load);
     return () => {
       cancelled = true;
     };
-  }, [subjectId]);
+  }, [subjectId, intentar]);
 
   const topicHref = (topicId: string) => `${pathname}?tema=${encodeURIComponent(topicId)}`;
   // Un ?tema= que no existe en la lista se ignora
@@ -48,16 +51,15 @@ export function CuadernoTemas({ params }: { params: Promise<{ subjectId: string 
   async function handleContinue() {
     if (!selectedTopic) return;
     setCreating(true);
-    try {
+    await intentar("No pudimos crear la sesión", async () => {
       const { sessionId } = await createSession(subjectId, selectedTopic.id);
-            guardarSesionLocal({ sessionId, subjectId, topicId: selectedTopic.id });
+      guardarSesionLocal({ sessionId, subjectId, topicId: selectedTopic.id });
       router.push(`/sesion/${sessionId}`);
-    } finally {
-      setCreating(false);
-    }
+    });
+    setCreating(false);
   }
-
-    if (!subject) return null; 
+    if (fallo) return <ErrorState pagina title={fallo.title} message={fallo.message} onRetry={fallo.retry} />;
+    if (!subject) return null;
 
   return (
     <AppShell

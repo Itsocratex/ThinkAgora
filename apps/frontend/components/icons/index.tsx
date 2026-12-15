@@ -118,3 +118,15 @@ export function LightbulbIcon(props: IconProps) {
     </svg>
   );
 }
+
+// Check de la insignia "Fundamentos completados" (Figma)
+export function CheckIcon(props: IconProps) {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" {...base} {...props}>
+      <path
+        d="M3.59961 8.39922L6.39961 11.1992L12.3996 5.19922"
+        stroke="currentColor" strokeWidth={1.44} strokeLinecap="round" strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

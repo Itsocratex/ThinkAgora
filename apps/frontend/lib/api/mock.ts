@@ -17,6 +17,8 @@ type MockState = {
   answer: Answer | null;
   feedback: Feedback | null;
   registered: Record<string, { answer: Answer; feedback: Feedback }>; // respondidas, para revisarlas
+  falloEnvio: boolean; // para probar el error de envío (#70)
+
 };
 const sessions = new Map<string, MockState>();
 
@@ -29,6 +31,7 @@ const newState = (subjectId = "sub_01", topicId = "topic_01"): MockState => ({
   answer: null,
   feedback: null,
   registered: {},
+  falloEnvio: false,
 });
 
 const scenario = {
@@ -130,6 +133,24 @@ function buildSession(sessionId: string): Session {
       },
     };
   }
+    // Solo en el mock: "Condicionales" queda en ERROR sin operación (fallo interno del backend), para probar #70
+  if (state.topicId === "topic_02") {
+    return {
+      ...base,
+      status: "ERROR",
+      scenario: null,
+      progress: null,
+      currentQuestion: null,
+      answer: null,
+      feedback: null,
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "Ocurrió un error interno inesperado.",
+        retryable: false,
+        operation: null,
+      },
+    };
+  }
 
   if (state.completed) {
     return {
@@ -210,6 +231,11 @@ export async function submitAnswer(sessionId: string, questionId: string, option
   }
 
   const state = stateOf(sessionId);
+    // Solo en el mock: en "Bucles e interacción" el primer envío falla, para probar el reintento (#70)
+  if (state.topicId === "topic_03" && !state.falloEnvio) {
+    state.falloEnvio = true;
+    throw new ApiError(500, "INTERNAL_ERROR", "Ocurrió un error interno inesperado.");
+  }
   const { correctOptionId, feedbackByOption } = questions[state.index];
   const feedback = feedbackByOption[optionId];
   if (!feedback) {

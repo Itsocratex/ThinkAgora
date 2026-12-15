@@ -1,10 +1,12 @@
 "use client";
 
 import { ArrowLeftIcon, ArrowRightIcon, ChatIcon } from "@/components/icons";
+import { FeedbackStatus } from "@/components/question/FeedbackStatus";
 import { OptionCard } from "@/components/question/OptionCard";
 import { QuestionCard } from "@/components/question/QuestionCard";
 import { WizardBar } from "@/components/question/WizardBar";
 import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/ErrorState";
 import {
   advance,
   getQuestionReview,
@@ -13,16 +15,17 @@ import {
   type QuestionReview,
   type Session,
 } from "@/lib/api";
+import { useFallo } from "@/lib/use-fallo";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useState } from "react";
-import cargaStyles from "./SesionCarga.module.css";
-import styles from "./SesionDialogo.module.css";
 import { SesionCarga } from "./SesionCarga";
+import cargaStyles from "./SesionCarga.module.css";
+import { SesionCierre } from "./SesionCierre";
+import styles from "./SesionDialogo.module.css";
 import { SesionErrorPreparacion } from "./SesionErrorPreparacion";
 import { SesionEscenario } from "./SesionEscenario";
 import { SesionLista } from "./SesionLista";
 import { SesionShell } from "./SesionShell";
-import { FeedbackStatus } from "@/components/question/FeedbackStatus";
 
 const POLL_MS = 2000;
 const STEPS = ["Fundamentos", "Comprobación", "Contrastar", "Consecuencias", "Resumen"];
@@ -45,44 +48,45 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
   const [submitting, setSubmitting] = useState(false);
   const [visited, setVisited] = useState<Visited[]>([]);
   const [reviewing, setReviewing] = useState<Reviewing | null>(null);
+  const { fallo, intentar } = useFallo();
 
-  // Consulta cada 2 s mientras la sesión está en PREPARING (contrato de Alexis)
+  // Consulta cada 2 s mientras la sesión está en PREPARING (contrato de Alexis); si falla, se puede reintentar (#70)
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
+    const titulo = "No pudimos cargar la sesión";
 
     async function load() {
       const next = await getSession(sessionId);
       if (cancelled) return;
       setSession(next);
-      if (next.status === "PREPARING") timer = setTimeout(load, POLL_MS);
+      if (next.status === "PREPARING") timer = setTimeout(() => intentar(titulo, load), POLL_MS);
     }
 
-    load();
+    intentar(titulo, load);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [sessionId]);
-
+  }, [sessionId, intentar]);
+  
   // Envía la última opción elegida (#71)
   async function handleSubmit() {
     if (session?.status !== "AWAITING_ANSWER" || !selectedOptionId) return;
     setSubmitting(true);
-    try {
+    await intentar("No pudimos enviar tu respuesta", async () => {
       // El contrato devuelve la sesión completa en FEEDBACK_READY
       const next = await submitAnswer(session.sessionId, session.currentQuestion.id, selectedOptionId);
       setSession(next);
-    } finally {
-      setSubmitting(false);
-    }
+    });
+    setSubmitting(false);
   }
 
   // Pasa a la siguiente pregunta (#76)
   async function handleAdvance() {
     if (session?.status !== "FEEDBACK_READY") return;
     setSubmitting(true);
-    try {
+    await intentar("No pudimos pasar a la siguiente pregunta", async () => {
       const next = await advance(session.sessionId, session.currentQuestion.id);
       setVisited((prev) => [
         ...prev,
@@ -90,21 +94,19 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
       ]);
       setSelectedOptionId(null); // la pregunta nueva empieza sin selección
       setSession(next);
-    } finally {
-      setSubmitting(false);
-    }
+    });
+    setSubmitting(false);
   }
 
   // Abre en modo revisión la pregunta que está en `position` dentro de `visited` (HU07)
   async function openReview(position: number) {
     const target = visited[position];
     setSubmitting(true);
-    try {
+    await intentar("No pudimos abrir la pregunta anterior", async () => {
       const data = await getQuestionReview(sessionId, target.questionId);
       setReviewing({ position, number: target.number, data });
-    } finally {
-      setSubmitting(false);
-    }
+    });
+    setSubmitting(false);
   }
 
   function handlePrevious() {
@@ -125,7 +127,10 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     const { subjectId, topicId } = session;
     router.push(`/cuaderno/${encodeURIComponent(subjectId)}?tema=${encodeURIComponent(topicId)}`);
   }
-
+  // Si la sesión ni siquiera llegó, el error ocupa toda la pantalla (#70)
+  if (fallo && !session) {
+    return <ErrorState pagina title={fallo.title} message={fallo.message} onRetry={fallo.retry} />;
+  }
   // Mientras llega la sesión no se muestra nada: la única carga es la de PREPARING (#72)
   if (!session) return null;
 
@@ -134,6 +139,17 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
       Cambiar tema
     </Button>
   );
+    // Con la sesión cargada, el error se muestra dentro de la sesión, con "Cambiar tema" abajo (#70)
+  if (fallo) {
+    return (
+      <SesionShell
+        session={session}
+        actions={<div key="fallo" className={cargaStyles.acciones}>{cambiarTema}</div>}
+      >
+        <ErrorState title={fallo.title} message={fallo.message} onRetry={fallo.retry} />
+      </SesionShell>
+    );
+  }
 
   // Presentación de la sesión: preparando, error y lista (#69).
   // Cada barra de botones lleva su `key` para que el difuminado se repita al cambiar de pantalla.
@@ -149,7 +165,8 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     );
   }
 
-  if (session.status === "ERROR" && session.error.operation === "GENERATE_LEARNING_PATH") {
+  // Cualquier ERROR muestra el mensaje del backend con "Cambiar tema": ninguna pantalla queda en blanco (#69, #70)
+  if (session.status === "ERROR") {
     return (
       <SesionShell
         session={session}
@@ -284,6 +301,20 @@ export function SesionDialogo({ params }: { params: Promise<{ sessionId: string 
     );
   }
 
-  // COMPLETED y otros errores vienen en otras tareas (#75)
+  // Cierre de Fundamentos al responder la última pregunta
+  if (session.status === "COMPLETED") {
+    return (
+      <SesionShell session={session}>
+        <SesionCierre
+          subjectId={session.subjectId}
+          topicId={session.topicId}
+          total={session.progress.totalQuestions}
+          steps={STEPS}
+        />
+      </SesionShell>
+    );
+  }
+
+  // Otros errores vienen en otra tarea (#75)
   return <SesionShell session={session}>{null}</SesionShell>;
 }

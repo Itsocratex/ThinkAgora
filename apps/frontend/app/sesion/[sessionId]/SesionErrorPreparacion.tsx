@@ -1,6 +1,5 @@
 import styles from "./SesionCarga.module.css";
-
-// No se pudo preparar la sesión (ERROR en GENERATE_LEARNING_PATH). Reintentar viene en la #75
+// La sesión quedó en ERROR (preparación o fallo interno): se muestra el mensaje del backend (#69, #70)
 export function SesionErrorPreparacion({ message }: { message: string }) {
   return (
     <section className={styles.carga} role="alert">
