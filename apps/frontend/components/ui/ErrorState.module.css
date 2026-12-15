@@ -1,0 +1,40 @@
+/* Sin frame de error en Figma: mismo estilo que la pantalla de carga (#72) */
+.error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-16);
+  padding: var(--space-16) var(--space-56);
+  text-align: center;
+  animation: aparecer 300ms ease-out;
+}
+
+.pagina {
+  min-height: 100vh;
+}
+
+.title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 36px;
+  line-height: 45px;
+  font-weight: 700;
+}
+
+.message {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: 24px;
+}
+
+@keyframes aparecer {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .error { animation: none; }
+}
