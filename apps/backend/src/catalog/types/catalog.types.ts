@@ -1,0 +1,28 @@
+export interface Subject {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface Topic {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface AcademicSource {
+  readonly sourceId: string;
+  readonly content: string;
+}
+
+export interface AcademicContext {
+  readonly sources: readonly AcademicSource[];
+}
+
+export interface TopicPreparationContext {
+  readonly subject: Subject;
+  readonly topic: Topic;
+  readonly learningObjective: string;
+  readonly narrativeTheme: string;
+  readonly questionCount: number;
+  readonly optionsPerQuestion: number;
+  readonly academicContext: AcademicContext;
+}
