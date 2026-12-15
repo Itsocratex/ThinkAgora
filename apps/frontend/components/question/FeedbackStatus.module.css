@@ -39,3 +39,19 @@
   font-size: var(--text-body);
   line-height: 24px;
 }
+/* Variante "Correcto" (Page 11): fondo surface/teal, alto según el contenido, todo en azul */
+.correct {
+  min-height: 0;
+  background: #e6f0f5;
+}
+
+.correct .icon,
+.correct .label {
+  color: var(--text-primary);
+}
+
+/* Texto 16/26, 10px a la izquierda de la etiqueta */
+.correct .text {
+  padding: 0 0 0 10px;
+  line-height: 26px;
+}
