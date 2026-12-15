@@ -61,10 +61,40 @@ export class SessionsService {
   }
 
   getSession(sessionId: string): SessionResponseDto {
+    return SessionMapper.toDto(this.findSession(sessionId));
+  }
+
+  submitAnswer(sessionId: string, questionId: string, optionId: string): SessionResponseDto {
+    const session = this.findSession(sessionId);
+    const expectedVersion = session.version;
+    let result = session.submitAnswer(questionId, optionId);
+
+    if (result === 'RECORDED') {
+      if (this.repository.update(session, expectedVersion)) return SessionMapper.toDto(session);
+
+      const current = this.findSession(sessionId);
+      result = current.currentAnswer?.questionId === questionId
+        ? 'ANSWER_ALREADY_REGISTERED'
+        : 'INVALID_SESSION_STATE';
+    }
+
+    switch (result) {
+      case 'INVALID_OPTION':
+        throw new HttpApiError(400, 'INVALID_REQUEST', 'La solicitud contiene datos inválidos.');
+      case 'ANSWER_ALREADY_REGISTERED':
+        throw new HttpApiError(409, result, 'Esta pregunta ya fue respondida.');
+      case 'INVALID_SESSION_STATE':
+        throw new HttpApiError(409, result, 'La operación no está permitida para la sesión en su estado actual.');
+      case 'INVALID_LEARNING_PATH':
+        throw new HttpApiError(500, 'INTERNAL_ERROR', 'Ocurrió un error interno inesperado.');
+    }
+  }
+
+  private findSession(sessionId: string): StudySession {
     const session = this.repository.findById(sessionId);
     if (!session) {
       throw new HttpApiError(404, 'SESSION_NOT_FOUND', 'La sesión solicitada no existe.');
     }
-    return SessionMapper.toDto(session);
+    return session;
   }
 }

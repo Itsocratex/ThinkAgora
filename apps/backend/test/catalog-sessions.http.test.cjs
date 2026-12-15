@@ -9,6 +9,7 @@ const { MockLlmProvider } = require('../dist/llm/adapters/mock-llm.provider.js')
 const { LlmConfig } = require('../dist/llm/config/llm.config.js');
 const { LLM_PROVIDER } = require('../dist/llm/interfaces/llm-provider.js');
 const { SessionPreparationService } = require('../dist/sessions/session-preparation.service.js');
+const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.repository.js');
 const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
 
@@ -110,6 +111,14 @@ async function startTestServer(context, configureBuilder = builder => builder) {
     moduleRef,
     preparation: moduleRef.get(SessionPreparationService),
   };
+}
+
+function postAnswer(baseUrl, sessionId, body) {
+  return fetch(`${baseUrl}/sessions/${sessionId}/answers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 
 test('HTTP catalog returns the four public topics of Programación and rejects unknown subjects', async (context) => {
@@ -276,6 +285,11 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
   assert.equal(preparingBody.currentQuestion, null);
   assert.equal(preparingBody.error, null);
 
+  const earlyAnswer = await postAnswer(baseUrl, created.sessionId, { questionId: 'q_01', optionId: 'A' });
+  assert.equal(earlyAnswer.status, 409);
+  assert.equal((await earlyAnswer.json()).code, 'INVALID_SESSION_STATE');
+  assert.deepEqual(await (await fetch(`${baseUrl}/sessions/${created.sessionId}`)).json(), preparingBody);
+
   // 4. Complete async preparation through real wired LearningPathGraph.
   releaseTutor();
   await preparation.waitForPreparation(created.sessionId);
@@ -315,6 +329,150 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
   assert.equal(secondRead.status, 200);
   assert.deepEqual(await secondRead.json(), readyBody);
   assert.equal(llmCalls.length, 2);
+});
+
+test('HTTP POST /sessions/:sessionId/answers records exactly one answer and returns only its feedback', async (context) => {
+  const candidate = makeSixQuestionCandidate();
+  const report = makePassingReport(candidate);
+  const llmCalls = [];
+  const provider = new MockLlmProvider(async ({ agent }) => {
+    llmCalls.push(agent);
+    return { output: agent === 'tutor' ? candidate : report, usage: { inputTokens: 10, outputTokens: 10 } };
+  });
+  const { baseUrl, preparation, moduleRef } = await startTestServer(context, builder =>
+    builder
+      .overrideProvider(LLM_PROVIDER).useValue(provider)
+      .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+  const repository = moduleRef.get(SESSION_REPOSITORY);
+
+  async function prepareSession() {
+    const response = await fetch(`${baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+    });
+    assert.equal(response.status, 202);
+    const { sessionId } = await response.json();
+    await preparation.waitForPreparation(sessionId);
+    const session = await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json();
+    assert.equal(session.status, 'AWAITING_ANSWER');
+    return session;
+  }
+
+  async function assertError(response, statusCode, code) {
+    assert.equal(response.status, statusCode);
+    const body = await response.json();
+    assert.deepEqual(Object.keys(body).sort(), ['code', 'message', 'statusCode']);
+    assert.equal(body.statusCode, statusCode);
+    assert.equal(body.code, code);
+    assert.equal(typeof body.message, 'string');
+  }
+
+  function assertStored(before, answer, feedback) {
+    const stored = repository.findById(before.id).snapshot();
+    assert.deepEqual(stored, {
+      ...before,
+      version: before.version + 1,
+      status: 'FEEDBACK_READY',
+      answeredQuestionsCount: before.answeredQuestionsCount + 1,
+      currentAnswer: answer,
+      currentFeedback: feedback,
+    });
+  }
+
+  const cases = [
+    { optionId: 'A', isCorrect: true, feedback: {
+      type: 'CONFIRMATION', text: 'Elegiste la opción que describe con mayor precisión el concepto.',
+    } },
+    { optionId: 'B', isCorrect: false, feedback: {
+      type: 'SOCRATIC', text: candidate.questions[0].options[1].feedback,
+    } },
+  ];
+
+  for (const { optionId, isCorrect, feedback } of cases) {
+    await context.test(`confirms ${optionId} with ${feedback.type} and keeps the active question`, async () => {
+      const awaiting = await prepareSession();
+      const { sessionId, currentQuestion: { id: questionId } } = awaiting;
+      const before = repository.findById(sessionId).snapshot();
+      const callsBeforeAnswer = llmCalls.length;
+      const response = await postAnswer(baseUrl, sessionId, { questionId, optionId });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      const answer = { questionId, selectedOptionId: optionId, isCorrect };
+      const confirmed = await response.json();
+      assert.deepEqual(confirmed, {
+        ...awaiting,
+        status: 'FEEDBACK_READY',
+        progress: { currentQuestion: 1, answeredQuestions: 1, totalQuestions: 6 },
+        answer,
+        feedback,
+      });
+      assert.deepEqual(confirmed.currentQuestion.options, candidate.questions[0].options.map(({ id, text }) => ({ id, text })));
+      assert.doesNotMatch(JSON.stringify(confirmed), /correctOptionId|academicJustification|possibleMisconception|q_02|variables-001|rubricVersion|eliges C/);
+      assertStored(before, answer, feedback);
+
+      await assertError(await postAnswer(baseUrl, sessionId, { questionId, optionId: 'D' }), 409, 'ANSWER_ALREADY_REGISTERED');
+      await assertError(await postAnswer(baseUrl, sessionId, { questionId: 'q_02', optionId: 'A' }), 409, 'INVALID_SESSION_STATE');
+      assert.deepEqual(await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json(), confirmed);
+      assertStored(before, answer, feedback);
+      assert.equal(llmCalls.length, callsBeforeAnswer);
+    });
+  }
+
+  await context.test('rejects invalid commands before any write', async () => {
+    const { sessionId } = await prepareSession();
+    const before = repository.findById(sessionId).snapshot();
+    const callsBeforeAnswer = llmCalls.length;
+    await assertError(await postAnswer(baseUrl, 'ses_missing', { questionId: 'q_01', optionId: 'A' }), 404, 'SESSION_NOT_FOUND');
+    await assertError(await postAnswer(baseUrl, sessionId, { questionId: 'q_02', optionId: 'A' }), 409, 'INVALID_SESSION_STATE');
+    for (const body of [
+      { questionId: 'q_01', optionId: 'unknown' },
+      { questionId: 'q_01', optionId: '' },
+      { questionId: 'q_01' },
+      { questionId: 'q_01', optionId: 'A', isCorrect: true },
+      { questionId: 1, optionId: 'A' },
+    ]) {
+      await assertError(await postAnswer(baseUrl, sessionId, body), 400, 'INVALID_REQUEST');
+    }
+    const malformed = await fetch(`${baseUrl}/sessions/${sessionId}/answers`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad json',
+    });
+    await assertError(malformed, 400, 'INVALID_REQUEST');
+    const wrongMethod = await fetch(`${baseUrl}/sessions/${sessionId}/answers`);
+    await assertError(wrongMethod, 405, 'INVALID_REQUEST');
+    assert.equal(wrongMethod.headers.get('allow'), 'POST');
+    assert.deepEqual(repository.findById(sessionId).snapshot(), before);
+    assert.equal(llmCalls.length, callsBeforeAnswer);
+  });
+
+  await context.test('two simultaneous submissions persist only the winning option', async () => {
+    const { sessionId } = await prepareSession();
+    const before = repository.findById(sessionId).snapshot();
+    const callsBeforeAnswer = llmCalls.length;
+    const responses = await Promise.all(['A', 'B'].map(optionId =>
+      postAnswer(baseUrl, sessionId, { questionId: 'q_01', optionId })));
+    assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+    await assertError(responses.find(response => response.status === 409), 409, 'ANSWER_ALREADY_REGISTERED');
+    const winner = await responses.find(response => response.status === 200).json();
+    assertStored(before, winner.answer, winner.feedback);
+    assert.equal(llmCalls.length, callsBeforeAnswer);
+  });
+
+  await context.test('a lost version comparison reads the persisted winner and reports a duplicate', async (subtest) => {
+    const { sessionId } = await prepareSession();
+    const before = repository.findById(sessionId).snapshot();
+    const update = repository.update.bind(repository);
+    subtest.mock.method(repository, 'update', (session, expectedVersion) => {
+      const winner = repository.findById(session.id);
+      assert.equal(winner.submitAnswer('q_01', 'B'), 'RECORDED');
+      assert.equal(update(winner, expectedVersion), true);
+      assert.equal(update(session, expectedVersion), false);
+      return false;
+    });
+
+    await assertError(await postAnswer(baseUrl, sessionId, { questionId: 'q_01', optionId: 'A' }), 409, 'ANSWER_ALREADY_REGISTERED');
+    assertStored(before, { questionId: 'q_01', selectedOptionId: 'B', isCorrect: false }, cases[1].feedback);
+  });
 });
 
 test('Wired TutoringModule supports targeted correction, enforces 1-round limit, applies isolated feedback fallback and rejects unrecoverable or invalid reports', async (context) => {
@@ -493,11 +651,18 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     assert.equal(sessionDto.status, 'AWAITING_ANSWER');
     assert.deepEqual(calls, ['tutor', 'evaluator', 'tutor', 'evaluator']);
 
-    const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.repository.js');
     const stored = moduleRef.get(SESSION_REPOSITORY).findById(sessionId);
     assert.equal(stored.learningPath.questions[0].options[1].feedback.type, 'FALLBACK');
     assert.equal(stored.learningPath.questions[0].options[1].feedback.text, DETERMINISTIC_FALLBACK_FEEDBACK);
     assert.equal(stored.learningPath.questions[0].options[2].feedback.type, 'SOCRATIC');
+
+    const response = await postAnswer(baseUrl, sessionId, { questionId: 'q_01', optionId: 'B' });
+    assert.equal(response.status, 200);
+    const confirmed = await response.json();
+    assert.equal(confirmed.status, 'FEEDBACK_READY');
+    assert.deepEqual(confirmed.answer, { questionId: 'q_01', selectedOptionId: 'B', isCorrect: false });
+    assert.deepEqual(confirmed.feedback, { type: 'FALLBACK', text: DETERMINISTIC_FALLBACK_FEEDBACK });
+    assert.deepEqual(calls, ['tutor', 'evaluator', 'tutor', 'evaluator']);
   });
 
   // Case 5: Missing LLM configuration in default AppModule -> non-retryable ERROR (never ready).

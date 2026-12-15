@@ -16,6 +16,11 @@ export const createSessionRequestSchema = z.strictObject({
 
 export type CreateSessionRequestDto = z.infer<typeof createSessionRequestSchema>;
 
+export const submitAnswerRequestSchema = z.strictObject({
+  questionId: z.string().min(1),
+  optionId: z.string().min(1),
+});
+
 export interface PreparingSessionResponseDto {
   sessionId: string;
   status: 'PREPARING';
