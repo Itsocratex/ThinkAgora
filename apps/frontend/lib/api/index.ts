@@ -5,6 +5,6 @@ import * as mock from "./mock";
 const api: typeof http = process.env.NEXT_PUBLIC_USE_MOCKS === "true" ? mock : http;
 
 export const { getSubjects, getTopics, createSession, getSession, submitAnswer, advance, getQuestionReview } = api;
-export { ApiError } from "./errors";
+export { ApiError, mensajeDeError } from "./errors";
 export type * from "./types";
 
