@@ -213,11 +213,22 @@ test('a valid generation and report approve with two ordinary calls through Nest
   }
 });
 
-test('TutoringModule boots without placeholder collaborators that could approve content', async () => {
+test('TutoringModule wires real collaborators and never approves content without valid LLM config', async (context) => {
+  const f = fixtures(context);
+  assert.deepEqual(
+    await new LearningPathGraph(f.llm, null).execute(input),
+    { status: 'ERROR', error: { code: 'NOT_CONFIGURED' } },
+  );
+
   const app = await NestFactory.createApplicationContext(AppModule, { logger: false });
   try {
+    const collaborators = app.get(LEARNING_PATH_COLLABORATORS);
+    assert.ok(collaborators);
+    assert.equal(typeof collaborators.tutor.generate, 'function');
+    assert.equal(typeof collaborators.evaluator.evaluate, 'function');
+    assert.equal(typeof collaborators.validation.validateCandidate, 'function');
     assert.deepEqual(await app.get(LearningPathGraph).execute(input),
-      { status: 'ERROR', error: { code: 'NOT_CONFIGURED' } });
+      { status: 'ERROR', error: { code: 'LLM_FAILURE', llmCode: 'CONFIGURATION' } });
   } finally {
     await app.close();
   }

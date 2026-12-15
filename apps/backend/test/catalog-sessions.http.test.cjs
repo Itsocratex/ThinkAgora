@@ -1,0 +1,550 @@
+require('reflect-metadata');
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { Logger } = require('@nestjs/common');
+const { Test } = require('@nestjs/testing');
+const { AppModule } = require('../dist/app.module.js');
+const { createHttpServer } = require('../dist/http/http-server.js');
+const { MockLlmProvider } = require('../dist/llm/adapters/mock-llm.provider.js');
+const { LlmConfig } = require('../dist/llm/config/llm.config.js');
+const { LLM_PROVIDER } = require('../dist/llm/interfaces/llm-provider.js');
+const { SessionPreparationService } = require('../dist/sessions/session-preparation.service.js');
+const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
+const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
+
+const mockEnv = {
+  LLM_TUTOR_MODEL: 'claude-tutor-fixture',
+  LLM_TUTOR_MAX_OUTPUT_TOKENS: '20',
+  LLM_TUTOR_TIMEOUT_MS: '500',
+  LLM_EVALUATOR_MODEL: 'claude-evaluator-fixture',
+  LLM_EVALUATOR_MAX_OUTPUT_TOKENS: '20',
+  LLM_EVALUATOR_TIMEOUT_MS: '500',
+  LLM_EXECUTION_MAX_TOKENS: '1000',
+};
+
+function makeSixQuestionCandidate() {
+  const optionIds = ['A', 'B', 'C', 'D'];
+  return {
+    conceptualPlan: {
+      prioritizationRationale: 'Prioriza identificador, valor y reasignación de variables.',
+      concepts: [{ id: 'c1', concept: 'Variable', objective: 'Comprender almacenamiento y reasignación' }],
+    },
+    narrativeContext: {
+      title: 'El marcador del partido',
+      description: 'Eres el encargado de registrar y actualizar los goles.',
+      mappings: [{ academicConcept: 'Variable', narrativeElement: 'Casilla identificada del marcador' }],
+      limitations: ['No cubre tipos de datos complejos.'],
+    },
+    questions: Array.from({ length: 6 }, (_, index) => ({
+      id: `q_0${index + 1}`,
+      conceptIds: ['c1'],
+      statement: `Si el marcador cambia en el minuto ${(index + 1) * 10}, ¿qué ocurre con la variable?`,
+      options: optionIds.map(optionId => (optionId === 'A'
+        ? { id: optionId, text: `Actualiza el valor manteniendo el nombre (${index + 1}).` }
+        : {
+          id: optionId,
+          text: `Distractor ${optionId} (${index + 1})`,
+          possibleMisconception: `Confusión ${optionId}`,
+          feedback: `¿Qué permanece en el marcador si eliges ${optionId}?`,
+        })),
+      correctOptionId: 'A',
+      academicJustification: 'La reasignación cambia el valor conservando el identificador.',
+      sourceIds: ['variables-001'],
+    })),
+  };
+}
+
+function makePassingReport(candidate) {
+  return {
+    rubricVersion: RUBRIC_VERSION,
+    questionChecks: candidate.questions.map(question => ({
+      questionId: question.id,
+      criteria: {
+        academicFidelity: 1,
+        conceptualAlignment: 1,
+        reflection: 1,
+        clarity: 1,
+        uniqueCorrectAnswer: 1,
+        distractorQuality: 1,
+        indirectness: 1,
+        narrativeConsistency: 1,
+      },
+    })),
+    feedbackChecks: candidate.questions.flatMap(question =>
+      question.options
+        .filter(option => option.id !== question.correctOptionId)
+        .map(option => ({
+          questionId: question.id,
+          optionId: option.id,
+          criteria: {
+            relevance: 1,
+            academicFidelity: 1,
+            indirectness: 1,
+            usefulness: 1,
+            clarity: 1,
+            diagnosticPrudence: 1,
+          },
+        }))),
+    globalChecks: { coverage: 1, progression: 1, coherence: 1 },
+    issues: [],
+    suggestions: [],
+  };
+}
+
+async function startTestServer(context, configureBuilder = builder => builder) {
+  context.mock.method(Logger.prototype, 'log', () => {});
+  const builder = configureBuilder(Test.createTestingModule({ imports: [AppModule] }));
+  const moduleRef = await builder.compile();
+  const server = createHttpServer(moduleRef);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  context.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await moduleRef.close();
+  });
+
+  return {
+    baseUrl,
+    moduleRef,
+    preparation: moduleRef.get(SessionPreparationService),
+  };
+}
+
+test('HTTP catalog returns the four public topics of Programación and rejects unknown subjects', async (context) => {
+  const { baseUrl } = await startTestServer(context);
+
+  const health = await fetch(`${baseUrl}/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok', component: 'backend' });
+
+  const subjectsRes = await fetch(`${baseUrl}/subjects`);
+  assert.equal(subjectsRes.status, 200);
+  assert.deepEqual(await subjectsRes.json(), {
+    subjects: [{ id: 'sub_01', name: 'Programación' }],
+  });
+
+  const topicsRes = await fetch(`${baseUrl}/subjects/sub_01/topics`);
+  assert.equal(topicsRes.status, 200);
+  assert.deepEqual(await topicsRes.json(), {
+    topics: [
+      {
+        id: 'topic_01',
+        name: 'Variables',
+        description: '¿Cómo guarda y actualiza un programa un dato que cambia mientras se ejecuta?',
+      },
+      {
+        id: 'topic_02',
+        name: 'Condicionales',
+        description: '¿Cómo decide un programa qué camino tomar según una condición lógica?',
+      },
+      {
+        id: 'topic_03',
+        name: 'Bucles e interacción',
+        description: '¿Cómo repite un programa un bloque de instrucciones sin duplicar código?',
+      },
+      {
+        id: 'topic_04',
+        name: 'Funciones y parámetros',
+        description: '¿Cómo organizamos instrucciones reutilizables que reciben datos y devuelven un resultado?',
+      },
+    ],
+  });
+
+  const missingSubjectRes = await fetch(`${baseUrl}/subjects/sub_inexistente/topics`);
+  assert.equal(missingSubjectRes.status, 404);
+  assert.deepEqual(await missingSubjectRes.json(), {
+    statusCode: 404,
+    code: 'RESOURCE_NOT_FOUND',
+    message: 'El recurso solicitado no está disponible.',
+  });
+});
+
+test('HTTP POST /sessions validates payload, subject existence and topic existence', async (context) => {
+  const { baseUrl } = await startTestServer(context);
+
+  const invalidJson = await fetch(`${baseUrl}/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{bad json',
+  });
+  assert.equal(invalidJson.status, 400);
+  assert.equal((await invalidJson.json()).code, 'INVALID_REQUEST');
+
+  const missingField = await fetch(`${baseUrl}/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subjectId: 'sub_01' }),
+  });
+  assert.equal(missingField.status, 400);
+  assert.equal((await missingField.json()).code, 'INVALID_REQUEST');
+
+  const missingSubject = await fetch(`${baseUrl}/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subjectId: 'sub_99', topicId: 'topic_01' }),
+  });
+  assert.equal(missingSubject.status, 404);
+  assert.equal((await missingSubject.json()).code, 'RESOURCE_NOT_FOUND');
+
+  const missingTopic = await fetch(`${baseUrl}/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_inexistente' }),
+  });
+  assert.equal(missingTopic.status, 404);
+  assert.deepEqual(await missingTopic.json(), {
+    statusCode: 404,
+    code: 'TOPIC_NOT_FOUND',
+    message: 'El tema solicitado no existe.',
+  });
+
+  for (const topicId of ['topic_02', 'topic_03', 'topic_04']) {
+    const topicWithoutMaterial = await fetch(`${baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId }),
+    });
+    assert.equal(topicWithoutMaterial.status, 400);
+    assert.deepEqual(await topicWithoutMaterial.json(), {
+      statusCode: 400,
+      code: 'INVALID_REQUEST',
+      message: 'La solicitud contiene datos inválidos.',
+    });
+  }
+
+  const missingSession = await fetch(`${baseUrl}/sessions/ses_inexistente`);
+  assert.equal(missingSession.status, 404);
+  assert.deepEqual(await missingSession.json(), {
+    statusCode: 404,
+    code: 'SESSION_NOT_FOUND',
+    message: 'La sesión solicitada no existe.',
+  });
+});
+
+test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 202 PREPARING -> AWAITING_ANSWER', async (context) => {
+  const candidate = makeSixQuestionCandidate();
+  const report = makePassingReport(candidate);
+  const llmCalls = [];
+  let releaseTutor;
+  const tutorGate = new Promise((resolve) => { releaseTutor = resolve; });
+
+  const provider = new MockLlmProvider(async (request) => {
+    llmCalls.push({ agent: request.agent, userMessage: request.messages[1].content });
+    if (request.agent === 'tutor') {
+      await tutorGate;
+      return { output: candidate, usage: { inputTokens: 10, outputTokens: 10 } };
+    }
+    return { output: report, usage: { inputTokens: 10, outputTokens: 10 } };
+  });
+
+  // Override ONLY LLM_PROVIDER and LlmConfig; TutorAgent, EvaluatorAgent and LearningPathValidator are wired by TutoringModule.
+  const { baseUrl, preparation } = await startTestServer(context, builder =>
+    builder
+      .overrideProvider(LLM_PROVIDER).useValue(provider)
+      .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+
+  // 1. Discover the available topics and send only the final choice when continuing.
+  const { subjects } = await (await fetch(`${baseUrl}/subjects`)).json();
+  const { topics } = await (await fetch(`${baseUrl}/subjects/${subjects[0].id}/topics`)).json();
+  assert.ok(topics.some(topic => topic.name === 'Condicionales'));
+  const variables = topics.find(topic => topic.name === 'Variables');
+  assert.ok(variables);
+  assert.equal(llmCalls.length, 0);
+
+  // 2. Create session -> immediate HTTP 202 PREPARING.
+  const createRes = await fetch(`${baseUrl}/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subjectId: subjects[0].id, topicId: variables.id }),
+  });
+  assert.equal(createRes.status, 202);
+  const created = await createRes.json();
+  assert.equal(created.status, 'PREPARING');
+  assert.match(created.sessionId, /^ses_/);
+
+  // 3. Poll while still preparing -> HTTP 200 PREPARING with null scenario/progress/question.
+  const preparingRes = await fetch(`${baseUrl}/sessions/${created.sessionId}`);
+  assert.equal(preparingRes.status, 200);
+  assert.equal(preparingRes.headers.get('cache-control'), 'no-store');
+  const preparingBody = await preparingRes.json();
+  assert.equal(preparingBody.status, 'PREPARING');
+  assert.equal(preparingBody.topicId, variables.id);
+  assert.equal(preparingBody.scenario, null);
+  assert.equal(preparingBody.progress, null);
+  assert.equal(preparingBody.currentQuestion, null);
+  assert.equal(preparingBody.error, null);
+
+  // 4. Complete async preparation through real wired LearningPathGraph.
+  releaseTutor();
+  await preparation.waitForPreparation(created.sessionId);
+
+  // 5. Poll prepared session -> HTTP 200 AWAITING_ANSWER with scenario, progress and first question only.
+  const readyRes = await fetch(`${baseUrl}/sessions/${created.sessionId}`);
+  assert.equal(readyRes.status, 200);
+  const readyBody = await readyRes.json();
+  assert.equal(readyBody.status, 'AWAITING_ANSWER');
+  assert.equal(readyBody.phase, 'FUNDAMENTALS');
+  assert.deepEqual(readyBody.scenario, {
+    title: 'El marcador del partido',
+    description: 'Eres el encargado de registrar y actualizar los goles.',
+  });
+  assert.deepEqual(readyBody.progress, {
+    currentQuestion: 1,
+    answeredQuestions: 0,
+    totalQuestions: 6,
+  });
+  assert.equal(readyBody.currentQuestion.id, 'q_01');
+  assert.equal(readyBody.currentQuestion.options.length, 4);
+  assert.equal(readyBody.answer, null);
+  assert.equal(readyBody.feedback, null);
+  assert.equal(readyBody.error, null);
+
+  // Ensure private tutoring details are not exposed over HTTP.
+  const readyJson = JSON.stringify(readyBody);
+  assert.doesNotMatch(readyJson, /correctOptionId|academicJustification|possibleMisconception|q_02/);
+
+  // Verify Tutoring received the Variables academic material and ran only during PREPARING.
+  assert.deepEqual(llmCalls.map(call => call.agent), ['tutor', 'evaluator']);
+  assert.ok(llmCalls[0].userMessage.includes('variables-001'));
+  assert.ok(llmCalls[1].userMessage.includes('variables-001'));
+
+  // Re-reading the session must not invoke the LLM again (D09).
+  const secondRead = await fetch(`${baseUrl}/sessions/${created.sessionId}`);
+  assert.equal(secondRead.status, 200);
+  assert.deepEqual(await secondRead.json(), readyBody);
+  assert.equal(llmCalls.length, 2);
+});
+
+test('Wired TutoringModule supports targeted correction, enforces 1-round limit, applies isolated feedback fallback and rejects unrecoverable or invalid reports', async (context) => {
+  const candidate = makeSixQuestionCandidate();
+
+  const makeFeedbackDefectReport = () => {
+    const report = makePassingReport(candidate);
+    report.feedbackChecks[0].criteria.indirectness = 0;
+    report.issues.push({
+      scope: 'FEEDBACK',
+      questionId: 'q_01',
+      optionId: 'B',
+      criterion: 'indirectness',
+      reason: 'Revela la respuesta.',
+      correctionInstruction: 'Formular una pregunta socrática indirecta.',
+    });
+    return report;
+  };
+
+  // Case 1: Targeted correction allowed -> re-evaluated -> AWAITING_ANSWER in 4 calls.
+  await context.test('targeted feedback correction approves session in 4 calls', async (subtest) => {
+    const calls = [];
+    let tutorCalls = 0;
+    const evalReports = [makeFeedbackDefectReport(), makePassingReport(candidate)];
+    const provider = new MockLlmProvider(async (request) => {
+      calls.push(request.agent);
+      if (request.agent === 'tutor') {
+        tutorCalls++;
+        return {
+          output: tutorCalls === 1
+            ? candidate
+            : {
+              feedbackReplacements: [{ questionId: 'q_01', optionId: 'B', feedback: '¿Qué parte del marcador conserva su nombre?' }],
+              questionReplacements: [],
+            },
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
+      return { output: evalReports.shift(), usage: { inputTokens: 10, outputTokens: 10 } };
+    });
+
+    const { baseUrl, preparation } = await startTestServer(subtest, builder =>
+      builder
+        .overrideProvider(LLM_PROVIDER).useValue(provider)
+        .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+
+    const { sessionId } = await (await fetch(`${baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+    })).json();
+    await preparation.waitForPreparation(sessionId);
+
+    const session = await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json();
+    assert.equal(session.status, 'AWAITING_ANSWER');
+    assert.deepEqual(calls, ['tutor', 'evaluator', 'tutor', 'evaluator']);
+  });
+
+  // Case 2: Invalid evaluator report rejected immediately in 2 calls -> ERROR (never AWAITING_ANSWER).
+  await context.test('invalid evaluator report transitions session to ERROR without correction', async (subtest) => {
+    const calls = [];
+    const incompleteReport = makePassingReport(candidate);
+    incompleteReport.questionChecks.pop();
+    const provider = new MockLlmProvider(async (request) => {
+      calls.push(request.agent);
+      return {
+        output: request.agent === 'tutor' ? candidate : incompleteReport,
+        usage: { inputTokens: 10, outputTokens: 10 },
+      };
+    });
+
+    const { baseUrl, preparation } = await startTestServer(subtest, builder =>
+      builder
+        .overrideProvider(LLM_PROVIDER).useValue(provider)
+        .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+
+    const { sessionId } = await (await fetch(`${baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+    })).json();
+    await preparation.waitForPreparation(sessionId);
+
+    const session = await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json();
+    assert.equal(session.status, 'ERROR');
+    assert.equal(session.currentQuestion, null);
+    assert.equal(session.error.code, 'LEARNING_PATH_GENERATION_FAILED');
+    assert.equal(session.error.retryable, true);
+    assert.deepEqual(calls, ['tutor', 'evaluator']);
+  });
+
+  // Case 3: Persistent question defect exceeds 1-round limit -> ERROR after 4 calls.
+  await context.test('unrecoverable persistent question defect ends in ERROR after 1 correction round', async (subtest) => {
+    const calls = [];
+    let tutorCalls = 0;
+    const makeQuestionDefectReport = () => {
+      const report = makePassingReport(candidate);
+      report.questionChecks[0].criteria.academicFidelity = 0;
+      report.issues.push({
+        scope: 'QUESTION',
+        questionId: 'q_01',
+        criterion: 'academicFidelity',
+        reason: 'Contradice la fuente.',
+        correctionInstruction: 'Reescribir q_01 fiel a la fuente.',
+      });
+      return report;
+    };
+    const provider = new MockLlmProvider(async (request) => {
+      calls.push(request.agent);
+      if (request.agent === 'tutor') {
+        tutorCalls++;
+        return {
+          output: tutorCalls === 1
+            ? candidate
+            : { feedbackReplacements: [], questionReplacements: [candidate.questions[0]] },
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
+      return { output: makeQuestionDefectReport(), usage: { inputTokens: 10, outputTokens: 10 } };
+    });
+
+    const { baseUrl, preparation } = await startTestServer(subtest, builder =>
+      builder
+        .overrideProvider(LLM_PROVIDER).useValue(provider)
+        .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+
+    const { sessionId } = await (await fetch(`${baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+    })).json();
+    await preparation.waitForPreparation(sessionId);
+
+    const session = await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json();
+    assert.equal(session.status, 'ERROR');
+    assert.equal(session.scenario, null);
+    assert.equal(session.currentQuestion, null);
+    assert.equal(session.error.retryable, true);
+    assert.deepEqual(calls, ['tutor', 'evaluator', 'tutor', 'evaluator']);
+  });
+
+  // Case 4: Persistent isolated feedback defect after 1 correction applies deterministic fallback -> AWAITING_ANSWER.
+  await context.test('persistent isolated feedback defect applies deterministic fallback after 1 correction', async (subtest) => {
+    const calls = [];
+    let tutorCalls = 0;
+    const provider = new MockLlmProvider(async (request) => {
+      calls.push(request.agent);
+      if (request.agent === 'tutor') {
+        tutorCalls++;
+        return {
+          output: tutorCalls === 1
+            ? candidate
+            : {
+              feedbackReplacements: [{ questionId: 'q_01', optionId: 'B', feedback: 'Sigue revelando la respuesta.' }],
+              questionReplacements: [],
+            },
+          usage: { inputTokens: 10, outputTokens: 10 },
+        };
+      }
+      return { output: makeFeedbackDefectReport(), usage: { inputTokens: 10, outputTokens: 10 } };
+    });
+
+    const { baseUrl, preparation, moduleRef } = await startTestServer(subtest, builder =>
+      builder
+        .overrideProvider(LLM_PROVIDER).useValue(provider)
+        .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+
+    const { sessionId } = await (await fetch(`${baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+    })).json();
+    await preparation.waitForPreparation(sessionId);
+
+    const sessionDto = await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json();
+    assert.equal(sessionDto.status, 'AWAITING_ANSWER');
+    assert.deepEqual(calls, ['tutor', 'evaluator', 'tutor', 'evaluator']);
+
+    const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.repository.js');
+    const stored = moduleRef.get(SESSION_REPOSITORY).findById(sessionId);
+    assert.equal(stored.learningPath.questions[0].options[1].feedback.type, 'FALLBACK');
+    assert.equal(stored.learningPath.questions[0].options[1].feedback.text, DETERMINISTIC_FALLBACK_FEEDBACK);
+    assert.equal(stored.learningPath.questions[0].options[2].feedback.type, 'SOCRATIC');
+  });
+
+  // Case 5: Missing LLM configuration in default AppModule -> non-retryable ERROR (never ready).
+  await context.test('missing LLM configuration transitions session to non-retryable ERROR', async (subtest) => {
+    const unconfigured = await startTestServer(subtest);
+    const { sessionId } = await (await fetch(`${unconfigured.baseUrl}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+    })).json();
+    await unconfigured.preparation.waitForPreparation(sessionId);
+
+    const errorRes = await fetch(`${unconfigured.baseUrl}/sessions/${sessionId}`);
+    assert.equal(errorRes.status, 200);
+    assert.deepEqual(await errorRes.json(), {
+      sessionId,
+      subjectId: 'sub_01',
+      topicId: 'topic_01',
+      phase: 'FUNDAMENTALS',
+      scenario: null,
+      progress: null,
+      currentQuestion: null,
+      answer: null,
+      feedback: null,
+      error: {
+        code: 'LEARNING_PATH_GENERATION_FAILED',
+        message: 'No fue posible preparar la sesión.',
+        retryable: false,
+        operation: 'GENERATE_LEARNING_PATH',
+      },
+      status: 'ERROR',
+    });
+  });
+});
+
+test('HTTP server handles CORS preflight, unsupported methods and unknown routes cleanly', async (context) => {
+  const { baseUrl } = await startTestServer(context);
+
+  const preflight = await fetch(`${baseUrl}/sessions`, { method: 'OPTIONS' });
+  assert.equal(preflight.status, 204);
+  assert.ok(preflight.headers.get('access-control-allow-methods').includes('POST'));
+
+  const wrongMethod = await fetch(`${baseUrl}/subjects`, { method: 'POST' });
+  assert.equal(wrongMethod.status, 405);
+  assert.equal(wrongMethod.headers.get('allow'), 'GET');
+
+  const notFound = await fetch(`${baseUrl}/unknown-route`);
+  assert.equal(notFound.status, 404);
+  assert.equal((await notFound.json()).code, 'RESOURCE_NOT_FOUND');
+});
