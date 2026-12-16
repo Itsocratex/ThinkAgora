@@ -90,6 +90,15 @@ node juez/comparar.mjs <corrida> --live
   pregunta** y lo anota como «Aviso de redacción». El modelo no detectó ese patrón al calibrarlo (16/12).
 - El dictamen no es el resultado: QA coteja las citas con las pantallas antes de registrarlo.
 
+## Plan y casos
+
+[`docs/`](docs) guarda el plan de pruebas y el libro de casos v1.4, con los resultados. Las capturas no se versionan: el
+libro registra su nombre y su corrida. Al ser archivos binarios, git no puede combinar cambios: los edita QA.
+
+Para que «Abrir» funcione en la hoja «Evidencias», copiar cada corrida (o descomprimir sus zips) en
+`qa/evidencias/<corrida>/`. Si las evidencias están en otra carpeta, cambiar la celda **C4** de esa hoja; las filas no se
+tocan.
+
 ## Variables
 
 [`.env.example`](.env.example) las lista con valores de ejemplo. Las pruebas **no leen ese archivo**: se definen en la
