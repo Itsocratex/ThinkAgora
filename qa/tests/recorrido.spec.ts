@@ -358,6 +358,7 @@ test.describe('Sesión S3', () => {
       await expect(page.getByRole('main').getByRole('alert'), 'El envío fallido debe comunicarse').toBeVisible();
       const reintentar = page.getByRole('button', { name: 'Reintentar' });
       await expect(reintentar).toBeVisible();
+      await captura(page, info, 'p2-aviso-de-fallo');
       await reintentar.click();
       await comprobarEnviada(page, 'D', texto);
       await captura(page, info, 'p2-reintento');
@@ -522,6 +523,60 @@ test.describe('Sesión S5', () => {
       await page.keyboard.press('Enter');
       await comprobarEnviada(page, 'A', texto);
       await captura(page, info, 'p2-a-enviada');
+    });
+  });
+
+  // Continúa la sesión de CP21: las preguntas ya se generaron al abrirla, así que no gasta más.
+  test('CP31 · #97 · Terminar las preguntas de Fundamentos y ver el cierre', { tag: '@93' }, async ({}, info) => {
+    const { page } = grupo;
+    const total = Number((await posicion(page).innerText()).match(/de (\d+)/)![1]);
+    info.annotations.push({ type: 'Preguntas de la sesión', description: String(total) });
+    const cierre = page.getByRole('heading', { name: `Terminaste las ${total} preguntas` });
+
+    await test.step('Paso 1: avanzar y responder hasta la última pregunta', async () => {
+      for (let n = 2; n <= total; n++) {
+        await siguiente(page).click();
+        const pregunta = page.getByText(`Pregunta ${n} de ${total}`);
+        await expect(cierre.or(pregunta)).toBeVisible({ timeout: ESPERA_GENERACION });
+        if (await cierre.isVisible()) {
+          // Los datos simulados solo traen dos preguntas; con la aplicación real tienen que ser todas.
+          expect(process.env.BASE_URL, `El cierre llegó antes de la pregunta ${n} de ${total}`).toBeFalsy();
+          revisar(info, `Datos simulados: el cierre llega tras ${n - 1} preguntas aunque anuncia ${total}.`);
+          return;
+        }
+        await expect(marcada(page), 'La pregunta nueva no llega con una opción marcada').toHaveCount(0);
+        await opcion(page, 'A').click();
+        await responder(page).click();
+        if (n < total) {
+          await expect(opcion(page, 'A')).toHaveAccessibleName(/\(tu respuesta, (correcta|incorrecta)\)$/, {
+            timeout: ESPERA_GENERACION,
+          });
+        } else {
+          // Tras la última puede verse su retroalimentación o pasar directo al cierre: se registra cuál.
+          await expect(cierre.or(siguiente(page))).toBeVisible({ timeout: ESPERA_GENERACION });
+          const cierreDirecto = await cierre.isVisible();
+          if (!cierreDirecto) {
+            await captura(page, info, 'p1-ultima-enviada');
+            await siguiente(page).click();
+          }
+          revisar(info, cierreDirecto
+            ? 'El cierre aparece sin mostrar la retroalimentación de la última pregunta.'
+            : 'La última pregunta mostró su retroalimentación antes del cierre.');
+        }
+      }
+    });
+    await test.step('Paso 2: comprobar la pantalla de cierre', async () => {
+      await expect(cierre).toBeVisible({ timeout: ESPERA_GENERACION });
+      await expect(page.getByRole('main')).toContainText('Fundamentos completados');
+      await expect(page.getByRole('main')).toContainText(/Fundamentos sobre variables/i);
+      await expect(etapaActual(page)).toContainText('Fundamentos');
+      await expect(opciones(page)).toHaveCount(0);
+      await captura(page, info, 'p2-cierre');
+    });
+    await test.step('Paso 3: «Volver a mis cuadernos»', async () => {
+      await page.getByRole('button', { name: 'Volver a mis cuadernos' }).click();
+      await expect(page).toHaveURL(/\/cuaderno\//);
+      await expect(tarjeta(page, 'Variables')).toBeVisible();
     });
   });
 });
