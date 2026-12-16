@@ -1,0 +1,22 @@
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  list-style: none;
+  font-size: var(--text-label);
+  line-height: 20px;
+}
+.item { display: inline-flex; align-items: center; }
+
+.link {
+  color: var(--text-muted);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+
+.text { color: var(--text-muted); font-weight: 400; }
+.current { color: var(--accent); font-weight: 700; }
+
+.separator { margin: 0 var(--space-8); color: var(--text-faint); font-weight: 400; }

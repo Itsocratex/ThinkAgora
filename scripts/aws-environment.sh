@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-operation=${1:?Indica start, ready o cleanup}
+operation=${1:?Indica start, ready, cleanup o cleanup-failed}
 environment=${2:?Indica qa o prod}
 case $environment in
   qa|prod) ;;
@@ -36,6 +36,12 @@ init() {
     -backend-config="bucket=$AWS_STATE_BUCKET" -backend-config="region=$AWS_REGION" \
     -backend-config="key=$prefix/terraform.tfstate" -backend-config="workspace_key_prefix=$prefix/workspaces" \
     -backend-config=use_lockfile=true
+  # Un estado anterior a la migración podría planificar el borrado incluso en start.
+  state=$(terraform -chdir="$directory" state pull)
+  if [[ -n $state ]] && ! jq -e 'all(.resources[]?; .mode != "managed" or .type != "aws_cloudwatch_log_group")' <<< "$state" >/dev/null; then
+    echo 'Comprueba el estado y migra el grupo de CloudWatch a shared antes de continuar.' >&2
+    exit 1
+  fi
 }
 
 apply_plan() {
@@ -47,6 +53,12 @@ case $operation in
   start)
     : "${RELEASE_IMAGES:?Faltan los digests}"
     owner="${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+    group="/ecs/thinkagora-$environment"
+    if ! aws logs describe-log-groups --log-group-name-prefix "$group" --output json |
+      jq -e --arg group "$group" 'any(.logGroups[]; .logGroupName == $group and .retentionInDays >= 14)' >/dev/null; then
+      printf 'Comprueba el grupo %s y su retención mínima de 14 días en el stack shared.\n' "$group" >&2
+      exit 1
+    fi
     if [[ $environment == prod ]]; then
       : "${QA_OWNER:?Falta la entrega validada en QA}"
       aws s3api get-object --bucket "$AWS_STATE_BUCKET" --key thinkagora/ephemeral/qa/lease.json "$scratch/qa.json" >/dev/null
@@ -62,6 +74,8 @@ case $operation in
       exit 1
     fi
     printf 'Entrega de %s: %s\n' "$environment" "$owner"
+    export TF_VAR_release_ref="$GITHUB_SHA/$owner"
+    printf 'CloudWatch: %s, prefijo de streams: %s/\n' "$group" "$TF_VAR_release_ref"
     export TF_VAR_release_images=$RELEASE_IMAGES
     init
     apply_plan
@@ -77,8 +91,11 @@ case $operation in
       '.phase="ready" | .expires_at=$expires' "$scratch/lease.json" > "$scratch/new.json"
     aws s3api put-object --bucket "$AWS_STATE_BUCKET" --key "$key" --body "$scratch/new.json" --if-match "$etag" >/dev/null
     ;;
-  cleanup)
+  cleanup|cleanup-failed)
     requested_owner=${3:-}
+    if [[ $operation == cleanup-failed ]]; then
+      : "${requested_owner:?Falta la entrega fallida}"
+    fi
     if read_lease; then
       :
     else
@@ -93,10 +110,17 @@ case $operation in
     elif (( $(jq -r '.expires_at' "$scratch/lease.json") > $(date +%s) )); then
       exit 0
     fi
+    if [[ $operation == cleanup-failed ]]; then
+      service="thinkagora-$environment"
+      printf 'Diagnóstico ECS de %s para %s (%s)\n' "$service" "$actual_owner" "$GITHUB_SHA"
+      AWS_MAX_ATTEMPTS=1 aws ecs describe-services --cluster "$service" --services "$service" \
+        --cli-connect-timeout 5 --cli-read-timeout 10 --output json \
+        --query 'services[0].{running:runningCount,pending:pendingCount,events:events[:5].[createdAt,message]}' \
+        || echo '::warning::No se pudieron consultar los eventos ECS. Continúa la limpieza.'
+    fi
     export TF_VAR_release_images
     TF_VAR_release_images=$(jq -c '.images' "$scratch/lease.json")
     init
-    state=$(terraform -chdir="$directory" state pull)
     if [[ -n $state ]] && jq -e 'any(.resources[]; .type == "aws_s3_bucket" and .name == "files")' <<< "$state" >/dev/null; then
       account=$(aws sts get-caller-identity --query Account --output text)
       bucket="thinkagora-$environment-files-$account-$AWS_REGION"

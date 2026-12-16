@@ -1,0 +1,44 @@
+/* Ocupa el alto libre y centra el contenido (columna, centrado) */
+.carga {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  animation: aparecer 300ms ease-out;
+}
+
+/* Heading 1.1: 36/45, 700, azul marca, centrado */
+.title {
+  margin: 0;
+  color: var(--text-primary);
+  text-align: center;
+  font-size: 36px;
+  line-height: 45px;
+  font-weight: 700;
+}
+/* Ícono de "lista": mismo azul que el anillo de carga */
+.icon {
+  color: var(--action-primary);
+}
+
+/* Botones de la barra de abajo, alineados a la derecha (gap provisional: confirmar en Figma) */
+.acciones {
+  display: flex;
+  gap: var(--space-16);
+  margin-left: auto;
+  animation: aparecer 300ms ease-out;
+}
+
+/* Difuminado al pasar entre carga, lista y escenario (Disolver de Figma) */
+@keyframes aparecer {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .carga,
+  .acciones {
+    animation: none;
+  }
+}

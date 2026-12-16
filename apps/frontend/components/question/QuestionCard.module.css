@@ -1,0 +1,79 @@
+/* Pregunta: padding 12/32, gap 8, radio real 12px, borde 0.667 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-12) 32px;
+  border: 0.667px solid var(--line-control);
+  border-radius: var(--radius-xl);
+  background: var(--cream-50);
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.tutor,
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.tutorLabel {
+  font-size: var(--text-body);
+  line-height: 24px;
+  font-weight: 700;
+}
+
+.counter {
+  font-size: var(--text-label);
+  line-height: 20px;
+  font-weight: 700;
+}
+
+.dots {
+  display: flex;
+  gap: 6px;
+}
+
+.dot {
+  width: 20px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-control);
+}
+
+.dotDone {
+  background: var(--action-primary);
+}
+
+.hint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  border-radius: var(--radius-m);
+  background: rgba(143, 184, 222, 0.15);
+  color: var(--text-soft);
+  font-size: var(--text-caption);
+  line-height: 16px;
+}
+
+.hintIcon {
+  flex-shrink: 0;
+  color: var(--text-primary);
+}
+
+/* Editorial/Heading: Source Serif 4, 20/38.5, 500 */
+.statement {
+  margin: 0;
+  font-family: var(--font-editorial);
+  font-size: 20px;
+  line-height: 38.5px;
+  font-weight: 500;
+}

@@ -1,0 +1,57 @@
+/* Status: padding 16, gap 12, radio real 12, fondo crema, 108px de alto */
+.status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  min-height: 108px;
+  padding: var(--space-16);
+  border-radius: var(--radius-xl);
+  background: var(--cream-50);
+}
+
+/* Ícono 20×20 terracota, 2px arriba */
+.icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.body {
+  display: flex;
+  align-items: flex-start;
+  flex: 1;
+  margin: 0;
+}
+
+/* "Incorrecto": 16/26, 700, terracota */
+.label {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: var(--text-body);
+  line-height: 26px;
+  font-weight: 700;
+}
+
+/* Texto del tutor: 16/24, 400, azul; 4px arriba y 12px a la izquierda */
+.text {
+  padding: 4px 0 0 var(--space-12);
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: 24px;
+}
+/* Variante "Correcto" (Page 11): fondo surface/teal, alto según el contenido, todo en azul */
+.correct {
+  min-height: 0;
+  background: #e6f0f5;
+}
+
+.correct .icon,
+.correct .label {
+  color: var(--text-primary);
+}
+
+/* Texto 16/26, 10px a la izquierda de la etiqueta */
+.correct .text {
+  padding: 0 0 0 10px;
+  line-height: 26px;
+}

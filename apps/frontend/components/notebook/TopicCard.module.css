@@ -1,0 +1,49 @@
+/* Card de tema: padding 12/24, radio real 12px, borde 1.444 */
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  height: 100%;
+  padding: var(--space-12) var(--space-24);
+  border: 1.44px solid var(--line-control);
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+.card:hover { border-color: var(--blue-500); }
+.card:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+
+/* Seleccionada: borde 2px marca y fondo arena al 50% */
+.selected,
+.selected:hover {
+  border: 2px solid var(--action-primary);
+  background: rgba(234, 220, 195, 0.5);
+}
+
+/* Heading 3: 20/32, 700, una línea */
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 20px;
+  line-height: 32px;
+  font-weight: 700;
+}
+
+/* Regular 16/24 al 85%, máximo 2 líneas */
+.description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding-top: 10px;
+  color: rgba(31, 78, 140, 0.85);
+  font-size: var(--text-body);
+  line-height: 24px;
+}

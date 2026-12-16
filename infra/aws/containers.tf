@@ -3,10 +3,18 @@ resource "aws_ecs_cluster" "app" {
   name     = local.services[each.key]
 }
 
+variable "release_ref" {
+  description = "SHA e identificador de ejecución para localizar los streams de una entrega."
+  type        = string
+  default     = "manual"
+}
+
+# El estado shared conserva los eventos después de destruir QA y PROD.
 resource "aws_cloudwatch_log_group" "app" {
-  for_each          = local.environments
+  for_each          = local.shared_envs
   name              = "/ecs/${local.services[each.key]}"
   retention_in_days = 14
+  tags              = { Environment = each.key }
 }
 
 resource "aws_iam_role" "task" {
@@ -80,14 +88,14 @@ resource "aws_ecs_task_definition" "app" {
   container_definitions = jsonencode([
     for component in setunion(local.components, toset(["cloudflared"])) : merge({
       name      = component
-      image     = component == "cloudflared" ? "cloudflare/cloudflared:2026.11.2" : var.release_images[component]
+      image     = component == "cloudflared" ? "cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6" : var.release_images[component]
       essential = true
       logConfiguration = {
         logDriver = "awslogs"
         options = {
-          awslogs-group         = aws_cloudwatch_log_group.app[each.key].name
+          awslogs-group         = "/ecs/${local.services[each.key]}"
           awslogs-region        = var.region
-          awslogs-stream-prefix = component
+          awslogs-stream-prefix = "${var.release_ref}/${component}"
         }
       }
       }, component == "frontend" ? {

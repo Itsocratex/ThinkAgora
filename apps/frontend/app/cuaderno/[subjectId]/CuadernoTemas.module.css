@@ -1,0 +1,59 @@
+/* NotebookTopicView: padding 16/56 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  padding: var(--space-16) var(--space-56);
+}
+
+/* Tarjeta del cuaderno: padding 12/36, gap 16, radio real 12px, borde 1.444 */
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+  margin-top: var(--space-20);
+  padding: var(--space-12) 36px;
+  border: 1.44px solid var(--line-control);
+  border-radius: var(--radius-xl);
+  background: var(--cream-50);
+}
+
+/* Ícono 56×56 sobre azul marca */
+.headerIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-xl);
+  background: var(--action-primary);
+  color: var(--text-inverse);
+}
+
+/* Heading 2: 20/45, 700 */
+.title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 45px;
+  font-weight: 700;
+}
+
+/* Label 2: 16/24, 700, acento */
+.subtitle {
+  margin: 0;
+  color: var(--accent);
+  font-size: var(--text-body);
+  line-height: 24px;
+  font-weight: 700;
+}
+
+/* Temas: 2 columnas, gap 20 */
+.topics {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-20);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
