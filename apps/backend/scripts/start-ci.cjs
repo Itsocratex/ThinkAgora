@@ -9,13 +9,17 @@ const { mockEnv, makeSixQuestionCandidate, makePassingReport } = require('./sess
 
 async function start() {
   const candidate = makeSixQuestionCandidate();
-  const provider = new MockLlmProvider(async ({ agent }) => ({
-    output: agent === 'tutor' ? candidate : makePassingReport(candidate),
-    usage: { inputTokens: 10, outputTokens: 10 },
-  }));
+  const provider = new MockLlmProvider(async ({ agent }) => {
+    // Dejar visible PREPARING durante el ensayo de CP02 con el proveedor local.
+    if (process.env.MODO_CI === 'qa' && agent === 'tutor') await new Promise(resolve => setTimeout(resolve, 2000));
+    return {
+      output: agent === 'tutor' ? candidate : makePassingReport(candidate),
+      usage: { inputTokens: 10, outputTokens: 10 },
+    };
+  });
   const app = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(LLM_PROVIDER).useValue(provider)
-    .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv))
+    .overrideProvider(LlmConfig).useValue(new LlmConfig({ ...mockEnv, LLM_TUTOR_TIMEOUT_MS: '5000' }))
     .compile();
   createHttpServer(app).listen(8081, '127.0.0.1');
 }

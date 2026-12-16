@@ -26,7 +26,7 @@ export default defineConfig({
     trace: 'off',
     screenshot: 'only-on-failure',
   },
-  webServer: integrado ? [
+  webServer: integrado || (entorno === 'http://127.0.0.1:3100' && process.env.MODO_CI === 'qa') ? [
     { command: 'node ../apps/backend/scripts/start-ci.cjs', url: 'http://127.0.0.1:8081/health' },
     { command: 'npm --prefix ../apps/frontend run start -- --hostname 127.0.0.1 --port 3100',
       url: 'http://127.0.0.1:3100', timeout: 120_000 },

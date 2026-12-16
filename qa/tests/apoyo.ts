@@ -22,9 +22,19 @@ export async function darAcceso(contexto: BrowserContext) {
   const host = new URL(process.env.BASE_URL!).origin;
   await contexto.route(
     (url) => url.origin === host,
-    (ruta) => ruta.continue({
-      headers: { ...ruta.request().headers(), 'CF-Access-Client-Id': ACCESO_ID!, 'CF-Access-Client-Secret': ACCESO_SECRETO! },
-    }),
+    (ruta) => {
+      const request = ruta.request();
+      if (process.env.MODO_CI === 'qa' && request.method() === 'POST' &&
+          new URL(request.url()).pathname === '/api/sessions') {
+        // El contador persiste aunque Playwright sustituya el worker.
+        const file = carpetaEvidencias() + '/solicitudes.txt';
+        appendFileSync(file, 'POST\n');
+        if (readFileSync(file, 'utf8').trim().split('\n').length > 6) return ruta.abort();
+      }
+      return ruta.continue({
+        headers: { ...request.headers(), 'CF-Access-Client-Id': ACCESO_ID!, 'CF-Access-Client-Secret': ACCESO_SECRETO! },
+      });
+    },
   );
 }
 

@@ -111,8 +111,97 @@ jobs:
         if: failure() && steps.start.outcome != 'skipped'
         run: bash scripts/aws-environment.sh cleanup-failed qa "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
-  prod:
+  acceptance:
     needs: [release, qa]
+    runs-on: ubuntu-latest
+    environment: qa
+    timeout-minutes: 50
+    concurrency:
+      group: thinkagora-qa
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    outputs:
+      evidence: ${{ steps.evidence.outputs.artifact-url }}
+      report: ${{ steps.report.outputs.url }}
+    env:
+      QA_OWNER: ${{ needs.qa.outputs.owner }}
+      RELEASE_IMAGES: ${{ needs.release.outputs.images }}
+      CORRIDA: ${{ github.run_id }}-${{ github.run_attempt }}
+      BASE_URL: https://qa-thinkagora.mateoyunga.dev
+      MODO_CI: qa
+      MAX_SESIONES: '6'
+      SESIONES_EXTRA: '0'
+      DESPLIEGUE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci && npx playwright install --with-deps chromium --only-shell
+        working-directory: qa
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_QA_DEPLOY_ROLE }}
+      - name: Confirmar versión y reserva antes de consumir el modelo
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          bash scripts/deploy-aws-release.sh qa
+          bash scripts/aws-environment.sh check-qa qa
+          jq -n --arg owner "$QA_OWNER" --arg sha "$GITHUB_SHA" --argjson images "$RELEASE_IMAGES" \
+            '{owner:$owner,sha:$sha,images:$images}' > qa/entrega.json
+          cat qa/entrega.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Casos críticos con el modelo real
+        id: tests
+        working-directory: qa
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          : "${CF_ACCESS_CLIENT_ID:?}" "${CF_ACCESS_CLIENT_SECRET:?}"
+          npm test -- recorrido.spec.ts --workers=1 --retries=0 --global-timeout=1800000
+      - if: always() && steps.tests.outcome != 'skipped'
+        name: Validar casos, sesiones y evidencia
+        working-directory: qa
+        run: |
+          node validar-qa.mjs
+          bash ../scripts/aws-environment.sh check-qa qa
+      - if: always() && steps.tests.outcome != 'skipped'
+        id: evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: qa-${{ env.CORRIDA }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            qa/entrega.json
+            qa/evidencias
+            qa/resultados/junit.xml
+            qa/resultados/criticos.json
+            qa/informe
+            qa/allure-results
+            !qa/evidencias/**/*.zip
+      - if: always() && steps.tests.outcome != 'skipped'
+        id: report
+        uses: ./.github/actions/report
+        with:
+          serie: qa
+          results: allure-results
+      - name: Exigir ambas publicaciones
+        env:
+          EVIDENCE: ${{ steps.evidence.outputs.artifact-url }}
+          REPORT: ${{ steps.report.outputs.url }}
+        run: test -n "$EVIDENCE" && test -n "$REPORT"
+
+  prod:
+    needs: [release, qa, acceptance]
     runs-on: ubuntu-latest
     timeout-minutes: 55
     concurrency:

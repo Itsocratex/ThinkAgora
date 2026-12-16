@@ -29,9 +29,11 @@ const archivos = (carpeta: string, base = ''): string[] =>
 const numero = (caso: string) => Number(caso.replace(/\D/g, '')) || 9999;
 
 class ReporteEvidencias implements Reporter {
+  private resultados: { titulo: string; estado: string }[] = [];
   private casos = new Map<string, { tareas: Set<string>; estados: Set<Estado> }>();
 
   onTestEnd(test: TestCase, result: TestResult) {
+    this.resultados.push({ titulo: test.title, estado: result.status });
     const id = test.title.match(/^(CP\d+|CAL\d+)/)?.[1];
     if (!id) return;
     const caso = this.casos.get(id) ?? { tareas: new Set<string>(), estados: new Set<Estado>() };
@@ -43,6 +45,9 @@ class ReporteEvidencias implements Reporter {
   onEnd() {
     try {
       this.escribir();
+      if (process.env.MODO_CI === 'qa') {
+        writeFileSync('resultados/criticos.json', JSON.stringify(this.resultados));
+      }
     } catch (error) {
       console.error('No se pudo generar el índice de evidencias:', error);
     }

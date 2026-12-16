@@ -50,6 +50,13 @@ apply_plan() {
 }
 
 case $operation in
+  check-qa)
+    [[ $environment == qa ]]
+    read_lease
+    jq -e --arg owner "$QA_OWNER" --arg sha "$GITHUB_SHA" --argjson images "$RELEASE_IMAGES" --argjson now "$(date +%s)" '
+      .owner == $owner and .sha == $sha and .images == $images and .phase == "ready" and .expires_at > $now
+    ' "$scratch/lease.json" >/dev/null || { echo 'QA venció o cambió de entrega.' >&2; exit 1; }
+    ;;
   start)
     : "${RELEASE_IMAGES:?Faltan los digests}"
     owner="${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
