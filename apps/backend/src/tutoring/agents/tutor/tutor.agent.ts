@@ -3,7 +3,7 @@ import type { LlmBudget } from '../../../llm/llm-budget';
 import type { LlmAttemptDiagnostic } from '../../../llm/llm-diagnostics';
 import { LlmService } from '../../../llm/llm.service';
 import type { LearningPathCollaborators } from '../../graphs/learning-path/learning-path.collaborators';
-import { tutorCandidateOutput, tutorCorrectionOutput } from './tutor.output';
+import { tutorCandidateOutputFor, tutorCorrectionOutput } from './tutor.output';
 import type {
   CorrectionInput,
   CorrectionOutput,
@@ -38,7 +38,7 @@ export class TutorAgent implements GraphTutor {
     return this.llm.generateStructured({
       agent: 'tutor',
       promptVersion: TUTOR_PROMPT_VERSION,
-      ...tutorCandidateOutput,
+      ...tutorCandidateOutputFor(input.predefinedNarrative),
       messages: [
         { role: 'system', content: TUTOR_PROMPT },
         { role: 'user', content: generationMessage(input) },
@@ -58,6 +58,8 @@ export class TutorAgent implements GraphTutor {
     if (input.mode === 'TARGETED') {
       return this.llm.generateStructured({ ...request, ...tutorCorrectionOutput }, budget, diagnostics);
     }
-    return this.llm.generateStructured({ ...request, ...tutorCandidateOutput }, budget, diagnostics);
+    return this.llm.generateStructured({
+      ...request, ...tutorCandidateOutputFor(input.learningPathInput.predefinedNarrative),
+    }, budget, diagnostics);
   }
 }

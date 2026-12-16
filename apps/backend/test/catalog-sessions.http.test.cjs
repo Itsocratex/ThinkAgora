@@ -17,6 +17,10 @@ const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learni
 const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
 
 const generatedSessionFile = sessionId => join(__dirname, '..', '.artifacts', 'generated-sessions', `${sessionId}.json`);
+const basketballScenario = {
+  title: 'El marcador de un partido de básquet',
+  description: 'Eres responsable de registrar los datos de tu equipo durante un partido de básquet. En una pizarra anotas sus puntos y los actualizas conforme avanza el juego. Usaremos esta situación para reflexionar sobre cómo un programa guarda, consulta y cambia datos.',
+};
 
 const mockEnv = {
   LLM_TUTOR_MODEL: 'claude-tutor-fixture',
@@ -320,10 +324,7 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
   const readyBody = await readyRes.json();
   assert.equal(readyBody.status, 'AWAITING_ANSWER');
   assert.equal(readyBody.phase, 'FUNDAMENTALS');
-  assert.deepEqual(readyBody.scenario, {
-    title: 'El marcador del partido',
-    description: 'Eres el encargado de registrar y actualizar los goles.',
-  });
+  assert.deepEqual(readyBody.scenario, basketballScenario);
   assert.deepEqual(readyBody.progress, {
     currentQuestion: 1,
     answeredQuestions: 0,
@@ -341,6 +342,9 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
 
   // Verify Tutoring received the Variables academic material and ran only during PREPARING.
   assert.deepEqual(llmCalls.map(call => call.agent), ['tutor', 'evaluator']);
+  assert.ok(llmCalls[0].userMessage.includes('<predefined_narrative>'));
+  assert.ok(llmCalls[1].userMessage.includes(`&quot;title&quot;:&quot;${basketballScenario.title}&quot;`));
+  assert.ok(llmCalls[1].userMessage.includes(`&quot;description&quot;:&quot;${basketballScenario.description}&quot;`));
   assert.ok(llmCalls[0].userMessage.includes('variables-001'));
   assert.ok(llmCalls[1].userMessage.includes('variables-001'));
 
@@ -537,6 +541,7 @@ async function verifyCompleteInteraction(context, env, experimental) {
       promptVersion: 'TutorPrompt-v3',
       pedagogicalEvaluation: 'NOT_RUN',
       ...candidate,
+      narrativeContext: { ...candidate.narrativeContext, ...basketballScenario },
     });
     assert.ok(Number.isFinite(Date.parse(preparationStartedAt)));
     assert.ok(Date.parse(publishedAt) >= Date.parse(preparationStartedAt));
@@ -653,9 +658,12 @@ test('production keeps the Evaluator active even with the experimental flag enab
 
 test('experimental preparation regenerates once and preserves structural guards and LLM limits', async (context) => {
   const candidate = makeSixQuestionCandidate();
+  const candidateWithBlankScenarioText = {
+    ...candidate, narrativeContext: { ...candidate.narrativeContext, title: '', description: ' ' },
+  };
   const invalidStructure = { ...candidate, questions: candidate.questions.slice(1) };
   for (const scenario of [
-    { name: 'invalid schema then valid regeneration', outputs: [{}, candidate], calls: 2, status: 'AWAITING_ANSWER' },
+    { name: 'invalid schema then valid regeneration', outputs: [{}, candidateWithBlankScenarioText], calls: 2, status: 'AWAITING_ANSWER' },
     { name: 'second structurally invalid candidate', outputs: [invalidStructure, invalidStructure], calls: 2, status: 'ERROR' },
     { name: 'shared token budget blocks regeneration', outputs: [{}], maxTokens: '30', calls: 1, status: 'ERROR' },
     { name: 'regeneration inherits the shared deadline', outputs: [{}], timeout: '250', calls: 2, status: 'ERROR' },
@@ -692,13 +700,17 @@ test('experimental preparation regenerates once and preserves structural guards 
       assert.deepEqual(calls.map(call => call.promptVersion),
         ['TutorPrompt-v3', 'TutorCorrectionPrompt-v3'].slice(0, scenario.calls));
       if (scenario.status === 'AWAITING_ANSWER') {
+        assert.deepEqual(session.scenario, basketballScenario);
         const context = new CatalogService().getPreparationContext('sub_01', 'topic_01');
         const source = context.academicContext.sources[0];
         for (const { messages: [system, user] } of calls) {
           assert.ok(user.content.includes(`<learning_objective>${context.learningObjective}</learning_objective>`));
           assert.ok(user.content.includes(`<source_id>variables-001</source_id><document_content>${source.content}</document_content>`));
           assert.match(user.content, /<phase>FUNDAMENTALS<\/phase>/);
-          assert.match(user.content, /<narrative_theme>Fútbol<\/narrative_theme>/);
+          assert.match(user.content, /<narrative_theme>Básquet<\/narrative_theme>/);
+          assert.ok(user.content.includes(`<title>${basketballScenario.title}</title>`));
+          assert.ok(user.content.includes(`<description>${basketballScenario.description}</description>`));
+          assert.match(user.content, /Usa este escenario obligatorio/);
           assert.match(user.content, /<question_count>6<\/question_count>/);
           assert.match(user.content, /<options_per_question>4<\/options_per_question>/);
           assert.match(system.content, /razonar sobre decisiones conceptuales/);

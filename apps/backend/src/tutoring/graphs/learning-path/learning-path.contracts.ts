@@ -14,6 +14,7 @@ export const learningPathInputSchema = z.strictObject({
     sources: z.array(z.strictObject({ sourceId: text, content: text })).min(1),
   }),
   narrativeTheme: text,
+  predefinedNarrative: z.strictObject({ title: text, description: text }).optional(),
   questionCount: z.number().int().positive(),
   optionsPerQuestion: z.number().int().min(2),
 });

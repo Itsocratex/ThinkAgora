@@ -66,7 +66,8 @@ test('CatalogService lists four topics for Programación and only Variables has 
     'Comprender el propósito de las variables y distinguir cómo representan, almacenan y actualizan información, considerando el identificador, el valor, el tipo de dato, la asignación y el estado del programa mediante situaciones de razonamiento conceptual.');
   assert.equal(prep.questionCount, 6);
   assert.equal(prep.optionsPerQuestion, 4);
-  assert.equal(prep.narrativeTheme, 'Fútbol');
+  assert.equal(prep.narrativeTheme, 'Básquet');
+  assert.equal(prep.predefinedNarrative.title, 'El marcador de un partido de básquet');
   for (const topicId of ['topic_02', 'topic_03', 'topic_04']) {
     assert.equal(catalog.hasTopic(topicId), true);
     assert.equal(catalog.getAcademicContext('sub_01', topicId), null);

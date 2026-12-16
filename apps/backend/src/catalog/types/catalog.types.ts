@@ -23,6 +23,7 @@ export interface TopicPreparationContext {
   readonly topic: Pick<Topic, 'id' | 'name'>;
   readonly learningObjective: string;
   readonly narrativeTheme: string;
+  readonly predefinedNarrative?: { readonly title: string; readonly description: string };
   readonly questionCount: number;
   readonly optionsPerQuestion: number;
   readonly academicContext: AcademicContext;

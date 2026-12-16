@@ -15,6 +15,13 @@ function escapeXml(value: string): string {
 function inputXml(input: LearningPathInput): string {
   const sources = input.academicContext.sources.map(({ sourceId, content }) =>
     `<document><source_id>${escapeXml(sourceId)}</source_id><document_content>${escapeXml(content)}</document_content></document>`).join('\n');
+  const predefinedNarrative = input.predefinedNarrative;
+  const scenario = predefinedNarrative ? `
+<predefined_narrative>
+<title>${escapeXml(predefinedNarrative.title)}</title>
+<description>${escapeXml(predefinedNarrative.description)}</description>
+<requirement>Usa este escenario obligatorio y conserva literalmente su título y descripción. Genera preguntas y correspondencias conceptuales coherentes con la situación. Prioriza comprender cómo se guardan, consultan y actualizan los datos sin convertir el recorrido en ejercicios aritméticos.</requirement>
+</predefined_narrative>` : '';
   return `<learning_context>
 <subject>${escapeXml(input.subject)}</subject>
 <topic>${escapeXml(input.topic)}</topic>
@@ -22,7 +29,7 @@ function inputXml(input: LearningPathInput): string {
 <learning_objective>${escapeXml(input.learningObjective)}</learning_objective>
 </learning_context>
 <generation_config>
-<narrative_theme>${escapeXml(input.narrativeTheme)}</narrative_theme>
+<narrative_theme>${escapeXml(input.narrativeTheme)}</narrative_theme>${scenario}
 <question_count>${input.questionCount}</question_count>
 <options_per_question>${input.optionsPerQuestion}</options_per_question>
 </generation_config>
