@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   backend:
@@ -28,6 +29,14 @@ jobs:
           name: backend
           path: apps/backend/reports
           if-no-files-found: error
+
+      - if: always()
+        run: npm ci --prefix ../../qa
+      - if: always()
+        uses: ./.github/actions/report
+        with:
+          serie: pr-${{ github.event.number }}-backend
+          results: ../apps/backend/allure-results
 
   frontend:
     runs-on: ubuntu-latest
@@ -103,6 +112,12 @@ jobs:
             qa/resultados/junit.xml
             qa/informe
             qa/evidencias
+
+      - if: always()
+        uses: ./.github/actions/report
+        with:
+          serie: pr-${{ github.event.number }}-${{ matrix.mode }}
+          results: allure-results
 
   pr-checks:
     name: Validate PR

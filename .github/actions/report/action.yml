@@ -1,0 +1,62 @@
+name: Informe Allure
+description: Genera HTML y conserva hasta 30 ejecuciones por serie
+inputs:
+  serie:
+    required: true
+    description: Contexto y modo
+  results:
+    required: true
+    description: Ruta desde qa
+outputs:
+  url:
+    description: Descarga del informe
+    value: ${{ steps.upload.outputs.artifact-url }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: qa
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SERIE: ${{ inputs.serie }}
+      run: |
+        mkdir -p historial
+        # Solo restaurar datos. Nunca ejecutar archivos de otra corrida.
+        latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=history-$SERIE&per_page=30" |
+          jq -r --arg series "$SERIE" --argjson run "$GITHUB_RUN_ID" '
+            [.artifacts[] | select(.expired == false and .workflow_run.id < $run)
+            | select($series != "qa" or (.workflow_run.head_branch == "main" and
+              .workflow_run.head_repository_id == .workflow_run.repository_id))]
+            | max_by(.id).id // empty') || latest=''
+        if [[ -n $latest ]] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$latest/zip" > "$RUNNER_TEMP/history.zip" &&
+          unzip -p "$RUNNER_TEMP/history.zip" history.jsonl > historial/previous &&
+          jq -es 'length > 0 and all(.[]; .testResults | type == "object")' historial/previous >/dev/null; then
+          mv historial/previous historial/history.jsonl
+        else
+          echo "Nueva línea base para $SERIE" >> "$GITHUB_STEP_SUMMARY"
+        fi
+    - shell: bash
+      working-directory: qa
+      env:
+        SERIE: ${{ inputs.serie }}
+        RESULTS: ${{ inputs.results }}
+      run: |
+        test -n "$(find "$RESULTS" -name '*-result.json' -print -quit)"
+        ./node_modules/.bin/allure generate "$RESULTS" -c allurerc.mjs
+        test -s allure-report/index.html
+        node resumen.mjs
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      id: upload
+      with:
+        name: allure-${{ inputs.serie }}
+        path: qa/allure-report
+        if-no-files-found: error
+        retention-days: 30
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: history-${{ inputs.serie }}
+        path: qa/historial/history.jsonl
+        if-no-files-found: error
+        retention-days: 30
+    - shell: bash
+      run: echo "[Descargar Allure](${{ steps.upload.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"

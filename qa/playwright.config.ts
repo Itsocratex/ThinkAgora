@@ -14,7 +14,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   retries: 0,
   workers: 1,
-  reporter: [['list'], ['html', { outputFolder: 'informe', open: 'never' }], ['junit', { outputFile: 'resultados/junit.xml' }], ['./reporte-evidencias.ts']],
+  reporter: [['list'], ['allure-playwright', { resultsDir: 'allure-results' }], ['html', { outputFolder: 'informe', open: 'never' }], ['junit', { outputFile: 'resultados/junit.xml' }], ['./reporte-evidencias.ts']],
   metadata: {
     origen: entorno ? `Entorno ${entorno}` : 'Datos simulados: no es resultado del producto',
     despliegue: process.env.DESPLIEGUE ?? 'sin indicar',
