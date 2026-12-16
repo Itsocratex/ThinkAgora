@@ -1,0 +1,12 @@
+{
+  "name": "thinkagora-qa",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "informe": "playwright show-report informe",
+    "respaldo": "node respaldo.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}
