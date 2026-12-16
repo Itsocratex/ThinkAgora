@@ -154,6 +154,8 @@ jobs:
       - name: Build and test the local stack
         run: |
           docker compose -f compose.smoke.yml up --build -d --wait --wait-timeout 180
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/version.json | jq -e '.version == "local"'
+          curl -fsS http://127.0.0.1:8080/api/subjects | jq -e '.subjects | length > 0'
           curl --fail --silent --show-error --retry 5 --retry-connrefused --max-time 10 \
             http://127.0.0.1:8080/api/n8n-ping |
             jq -e '.status == "ok" and .upstream == "n8n" and (.probe | type == "string" and length > 0)'
