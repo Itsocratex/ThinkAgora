@@ -23,7 +23,7 @@ npx playwright install --with-deps chromium
 npx playwright test
 ```
 
-Resultado esperado: **26 pasan y 8 se omiten** (casos que piden datos o condiciones de QA).
+Resultado esperado: **27 pasan y 8 se omiten** (casos que piden datos o condiciones de QA).
 
 Este modo comprueba que las pruebas y la interfaz encajan. **No es resultado del producto.**
 
@@ -66,6 +66,29 @@ por separado se repiten sesiones (solo `@91` abre 4 y solo `@93` abre 6).
 | `@89` | Presentación del escenario de Variables |
 | `@91` | Captura de las primeras preguntas de cuatro sesiones |
 | `@93` | Alternativas, cambio de selección y envío |
+
+## Juez IA (#90 y #92)
+
+Compara, como lo vería el estudiante, las primeras preguntas de dos sesiones con el mismo tema. Se corre desde `qa/`,
+a mano, en el equipo de QA: necesita `OPENAI_API_KEY` en la terminal y no forma parte del pipeline. Sin `--live` no
+llama a OpenAI ni lee la clave.
+
+```sh
+node juez/calibrar.mjs            # muestra qué enviaría
+node juez/calibrar.mjs --live     # dos controles (CAL01 y CAL02), menos de 1 centavo
+node juez/comparar.mjs <corrida>  # revisa los pares S1-S2 y S3-S4 de evidencias/<corrida>/
+node juez/comparar.mjs <corrida> --live
+```
+
+- Solo compara si hay una calibración superada con la rúbrica actual. Cambiar la rúbrica o los controles obliga a
+  calibrar otra vez.
+- Las capturas salen de una corrida de `recorrido.spec.ts`. Para usar las de QA, descargar su artefacto y copiar la
+  carpeta de la corrida a `evidencias/`. No abre sesiones nuevas.
+- Un par no es comparable, y no se envía, si falta una captura o si difieren el tema, el despliegue, la fuente, el
+  escenario, el origen, la fase o la posición, o si es la misma sesión.
+- Además del juez, `comparar.mjs` revisa por código, sin costo, si **una sola alternativa repite palabras de la
+  pregunta** y lo anota como «Aviso de redacción». El modelo no detectó ese patrón al calibrarlo (16/12).
+- El dictamen no es el resultado: QA coteja las citas con las pantallas antes de registrarlo.
 
 ## Variables
 
@@ -122,6 +145,6 @@ Los datos simulados son los del frontend (`apps/frontend/lib/api/mock.ts`).
 | S3 | CP04 y, ya capturada, CP28 | propio |
 | S4 | CP04 y, ya capturada, CP19, CP22, CP18 (D) | propio hasta la captura |
 | S6 | CP02, CP13, CP22, CP18 (B) | otra pestaña del de S4 |
-| S5 | CP21 (todo con teclado) | propio |
+| S5 | CP21 (todo con teclado) y, en la misma sesión, CP31 (cierre) | propio |
 
 Dentro de una sesión, si un caso falla se omiten los que siguen.
