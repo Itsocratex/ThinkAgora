@@ -47,14 +47,17 @@ resource "aws_iam_role_policy" "deploy" {
         Action = [
           "ec2:Describe*", "ec2:CreateVpc", "ec2:ModifyVpcAttribute", "ec2:CreateSubnet", "ec2:CreateInternetGateway",
           "ec2:AttachInternetGateway", "ec2:CreateRouteTable", "ec2:CreateRoute", "ec2:AssociateRouteTable",
-          "ec2:CreateSecurityGroup", "ec2:DeleteRoute", "ec2:DisassociateRouteTable", "ec2:DetachInternetGateway"
+          "ec2:CreateSecurityGroup"
         ]
         Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
       },
       {
         Effect = "Allow", Resource = "*"
-        Action = ["ec2:DeleteVpc", "ec2:DeleteSubnet", "ec2:DeleteInternetGateway", "ec2:DeleteRouteTable", "ec2:DeleteSecurityGroup",
-        "ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress"]
+        Action = [
+          "ec2:DeleteVpc", "ec2:DeleteSubnet", "ec2:DeleteInternetGateway", "ec2:DeleteRouteTable", "ec2:DeleteSecurityGroup",
+          "ec2:DeleteRoute", "ec2:DisassociateRouteTable", "ec2:DetachInternetGateway",
+          "ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress"
+        ]
         Condition = { StringEquals = {
           "aws:RequestedRegion"         = var.region
           "ec2:ResourceTag/Project"     = "ThinkAgora"
@@ -105,10 +108,6 @@ resource "aws_iam_role_policy" "deploy" {
       },
       {
         Effect = "Allow", Action = ["secretsmanager:CreateSecret", "secretsmanager:TagResource"], Resource = "arn:aws:secretsmanager:${var.region}:${local.account}:secret:rds!*"
-      },
-      {
-        Effect   = "Allow", Action = ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:ListTagsForResource", "logs:ListTagsLogGroup", "logs:TagResource", "logs:TagLogGroup"]
-        Resource = ["arn:aws:logs:${var.region}:${local.account}:log-group:/ecs/${local.services[each.key]}", "arn:aws:logs:${var.region}:${local.account}:log-group:/ecs/${local.services[each.key]}:*"]
       },
       {
         Effect    = "Allow"

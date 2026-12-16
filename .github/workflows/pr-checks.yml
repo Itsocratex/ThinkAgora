@@ -13,9 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
+          terraform_version: '1.17.2'
           terraform_wrapper: false
       - name: Validate code and Terraform
         run: |
@@ -25,9 +26,10 @@ jobs:
           node --check apps/backend/server.mjs
           node --check apps/backend/aws-smoke.mjs
           docker compose -f compose.smoke.yml config --quiet
-          terraform -chdir=infra/aws fmt -check
+          terraform -chdir=infra/aws fmt -check -recursive
           terraform -chdir=infra/aws init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/aws validate
+          terraform -chdir=infra/aws test
       - name: Build and test the local stack
         run: |
           docker compose -f compose.smoke.yml up --build -d --wait --wait-timeout 180

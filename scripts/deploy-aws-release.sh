@@ -23,16 +23,37 @@ fi
 
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-aws ecs wait services-stable --cluster "$service" --services "$service"
+attempts=18
+stable=true
+if ! aws ecs wait services-stable --cluster "$service" --services "$service"; then
+  # La sonda de ECS también depende de /api/integration. Recoge un diagnóstico
+  # aunque la tarea nunca llegue a estabilizarse, sin aprobar el despliegue.
+  echo 'ECS no alcanzó un estado estable.' >&2
+  stable=false
+  attempts=1
+fi
 
-for attempt in {1..18}; do
-  if printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$access_id" "$access_secret" |
-    curl --fail --silent --max-time 10 --proto '=https' "${headers[@]}" "$url" -o "$scratch/result.json" &&
-    jq -e --arg commit "$GITHUB_SHA" '.status == "ok" and .release == $commit and .checks == ["s3","n8n","pgvector"]' "$scratch/result.json" >/dev/null 2>&1; then
-    jq '{status, release, checks}' "$scratch/result.json"
-    exit 0
+for ((attempt=1; attempt<=attempts; attempt++)); do
+  stage=desconocida
+  if code=$(printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$access_id" "$access_secret" |
+    curl --silent --max-time 10 --proto '=https' "${headers[@]}" "$url" -o "$scratch/result.json" -w '%{http_code}'); then
+    if [[ $stable == true && $code == 200 ]] &&
+      jq -es --arg commit "$GITHUB_SHA" '
+        select(length == 1) | .[0] |
+        select(.status == "ok" and .release == $commit and .checks == ["s3","n8n","pgvector"]) |
+        {status, release, checks}' "$scratch/result.json" 2>/dev/null; then
+      exit 0
+    fi
+    # Nunca volcar cuerpos, cabeceras ni texto arbitrario en Actions.
+    stage=$(jq -ers '.[0].stage | select(. == "s3" or . == "s3_cleanup" or . == "n8n" or . == "pgvector")' \
+      "$scratch/result.json" 2>/dev/null) || stage=desconocida
+  else
+    code=000
   fi
-  sleep 5
+  printf 'Intento %d/%d: HTTP %s, etapa=%s\n' "$attempt" "$attempts" "$code" "$stage" >&2
+  if (( attempt < attempts )); then
+    sleep 5
+  fi
 done
 
 printf 'No se pudo verificar %s a través de %s.\n' "$GITHUB_SHA" "$url" >&2
