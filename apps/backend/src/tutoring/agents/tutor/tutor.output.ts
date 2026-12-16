@@ -3,7 +3,7 @@ import {
   learningPathCandidateSchema,
   targetedCorrectionOutputSchema,
 } from '../../graphs/learning-path/learning-path.contracts';
-import type { LearningPathCandidate } from '../../graphs/learning-path/learning-path.contracts';
+import type { LearningPathCandidate, LearningPathInput } from '../../graphs/learning-path/learning-path.contracts';
 
 const distractorFields = ['possibleMisconception', 'feedback'] as const;
 type QuestionField = 'questions' | 'questionReplacements';
@@ -71,6 +71,25 @@ export const tutorCandidateOutput = {
     requireDistractorFields(candidate.questions, 'questions', context)),
   normalizeOutput: (output: unknown) => normalizeQuestions(output, 'questions'),
 };
+
+export function tutorCandidateOutputFor(scenario: LearningPathInput['predefinedNarrative']) {
+  if (!scenario) return tutorCandidateOutput;
+  return {
+    ...tutorCandidateOutput,
+    normalizeOutput(output: unknown): unknown {
+      const normalized = tutorCandidateOutput.normalizeOutput(output);
+      if (!isRecord(normalized) || !isRecord(normalized.narrativeContext)) return normalized;
+      return {
+        ...normalized,
+        narrativeContext: {
+          ...normalized.narrativeContext,
+          title: scenario.title,
+          description: scenario.description,
+        },
+      };
+    },
+  };
+}
 
 export const tutorCorrectionOutput = {
   schema: targetedCorrectionOutputSchema.superRefine((correction, context) =>

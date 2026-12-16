@@ -101,6 +101,7 @@ test('Tutor makes one ordinary call with the versioned system prompt, dynamic in
   assert.match(system.content, /Feedback indirecto/);
   assert.match(system.content, /<fuentes_y_evidencia>/);
   assert.doesNotMatch(system.content, /Variables|Fútbol|Proporciones|Cocina/);
+  assert.doesNotMatch(user.content, /<predefined_narrative>/);
   for (const value of [
     '<subject>Matemáticas</subject>',
     '<topic>Proporciones</topic>',
