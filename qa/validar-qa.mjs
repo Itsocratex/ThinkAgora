@@ -12,8 +12,14 @@ for (const file of ['sesiones.txt', 'solicitudes.txt']) {
   assert.equal(readFileSync(dir + file, 'utf8').trim().split('\n').length, 6, file);
 }
 assert.ok(json(dir + 'indice.json').length);
-for (const file of [dir + 'indice.csv', 'resultados/junit.xml', 'informe/index.html', 'entrega.json']) {
+for (const file of [dir + 'indice.csv', 'resultados/junit.xml', 'informe/index.html']) {
   assert.ok(statSync(file).size > 0, file);
+}
+if (process.env.MODO_CI !== 'ensayo') {
+  const delivery = json('entrega.json');
+  assert.equal(delivery.owner, process.env.QA_OWNER);
+  assert.equal(delivery.sha, process.env.GITHUB_SHA);
+  assert.deepEqual(delivery.images, JSON.parse(process.env.RELEASE_IMAGES));
 }
 const allure = readdirSync('allure-results').filter(name => name.endsWith('-result.json'));
 assert.equal(allure.length, expected.length);

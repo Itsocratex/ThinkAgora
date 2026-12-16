@@ -14,7 +14,7 @@ Los hostnames configurados son [qa-thinkagora.mateoyunga.dev](https://qa-thinkag
 
 ## Estado del proyecto
 
-La implementación actual valida la infraestructura y la comunicación entre servicios. El flujo de n8n es una prueba de conexión. El tutor y el procesamiento automático de archivos quedan pendientes de implementación.
+El [flujo de pruebas y despliegues](docs/etapa-2.md) integra Next.js y NestJS, verifica la conexión con n8n, S3 y pgvector, y ejecuta Playwright antes de promover los mismos digests a PROD. El procesamiento automático de archivos sigue pendiente.
 
 ## Catálogo de temas
 

@@ -29,7 +29,7 @@ Este modo comprueba que las pruebas y la interfaz encajan. **No es resultado del
 
 ## Contra QA desplegado
 
-Aún no se ha ejecutado contra QA: el despliegue publica todavía las imágenes de prueba.
+El flujo de [entregas](../docs/etapa-2.md) inicia la aceptación tras verificar QA. Para repetirla a mano, coordina primero el consumo.
 
 Instalar como arriba (sin las dependencias del frontend), definir las variables y correr desde `qa/`:
 
@@ -43,8 +43,7 @@ npx playwright test
 
 En PowerShell, `$env:BASE_URL = "..."` en lugar de `export`.
 
-- **Cada sesión consume la API del tutor.** La corrida completa abre 6. Lanzarla **solo a mano** (`workflow_dispatch`),
-  nunca en cada push ni programada, una a la vez y sin reintentos.
+- **Cada sesión consume la API del tutor.** El recorrido de aceptación abre seis, en serie y sin reintentos automáticos.
 - Las credenciales de Cloudflare solo se envían al host de `BASE_URL`. Con ellas **no se graban trazas**, porque las
   guardarían.
 - Si QA usa el backend sin evaluador (`THINKAGORA_EXPERIMENTAL_TUTOR_ONLY=true`), anotarlo junto a los resultados.
@@ -54,7 +53,8 @@ En PowerShell, `$env:BASE_URL = "..."` en lugar de `export`.
 | Modo | Cuándo | Comando | Sesiones |
 | --- | --- | --- | --- |
 | Local | En cada PR | `npx playwright test` | Ninguna |
-| QA | A mano, con un despliegue nuevo | `npx playwright test` | 6 |
+| Ensayo | En cada PR con NestJS local y proveedor simulado | [Instrucciones](../docs/etapa-2.md) | 6 locales |
+| QA | Tras verificar la entrega | `npx playwright test recorrido.spec.ts` | 6 |
 | QA, con variantes | Solo si el equipo aprueba el gasto | `SESIONES_EXTRA=1 npx playwright test` | hasta 16 |
 
 Por tarea: `npx playwright test --grep "@88"` (también `@89`, `@91`, `@93`). Contra QA conviene correr todo de una vez:
@@ -109,7 +109,7 @@ no hace falta en el pipeline.
 | `tests/pendientes.spec.ts` | Casos que esperan datos o condiciones |
 | `tests/apoyo.ts` | Selectores, pasos comunes, acceso a QA y control de sesiones |
 | `reporte-evidencias.ts` | Índice de evidencias |
-| `playwright.config.ts` | Configuración de los dos modos |
+| `playwright.config.ts` | Configuración de simulación, integración y QA |
 
 Los datos simulados son los del frontend (`apps/frontend/lib/api/mock.ts`).
 

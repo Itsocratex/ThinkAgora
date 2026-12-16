@@ -19,13 +19,12 @@ jobs:
       - name: Validar operadores y restricción del entorno
         env:
           OPERATORS: ${{ vars.PROD_OPERATORS }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           jq -en --argjson allowed "$OPERATORS" --arg actor "$GITHUB_ACTOR" --arg trigger "$GITHUB_TRIGGERING_ACTOR" '
             ($allowed | type == "array") and ($allowed | index($actor) != null and index($trigger) != null)'
-          endpoint="repos/$GITHUB_REPOSITORY/environments/prod-recreate"
-          gh api "$endpoint" | jq -e '.deployment_branch_policy.custom_branch_policies == true'
-          gh api "$endpoint/deployment-branch-policies" |
+          endpoint="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/prod-recreate"
+          curl -fsS "$endpoint" | jq -e '.deployment_branch_policy.custom_branch_policies == true'
+          curl -fsS "$endpoint/deployment-branch-policies" |
             jq -e '.total_count == 1 and .branch_policies[0].name == "main" and .branch_policies[0].type == "branch"'
 
   recreate:
@@ -74,7 +73,7 @@ jobs:
           REVIEW_MINUTES: ${{ vars.PROD_REVIEW_MINUTES || '60' }}
         run: |
           GITHUB_SHA="$RELEASE_SHA" bash scripts/deploy-aws-release.sh prod
-          bash scripts/aws-environment.sh ready prod "$REVIEW_MINUTES"
+          GITHUB_SHA="$RELEASE_SHA" bash scripts/aws-environment.sh ready prod "$REVIEW_MINUTES"
       - name: Limpiar solo el intento fallido
         if: failure() && steps.start.outcome != 'skipped'
         run: bash scripts/aws-environment.sh cleanup-failed prod "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
