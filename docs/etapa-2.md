@@ -11,6 +11,8 @@
    - `LLM_EVALUATOR_MODEL`, `LLM_EVALUATOR_MAX_OUTPUT_TOKENS`, `LLM_EVALUATOR_TIMEOUT_MS`
    - `LLM_EXECUTION_MAX_TOKENS`, `LLM_EXECUTION_TIMEOUT_MS`
 
+   Para OpenRouter, configurar ambos modelos como `anthropic/claude-sonnet-4.6:floor` y guardar la clave de OpenRouter de cada entorno en su parámetro `ANTHROPIC_API_KEY` existente en la definición de ECS. El adaptador usa la API Messages de OpenRouter y prioriza el precio entre proveedores compatibles. Con identificadores `claude-...` se utiliza Anthropic directamente. No mezclar servicios entre agentes porque comparten una credencial.
+
    Elegir modelos y presupuestos validados por el equipo. ECS inyecta los valores al arrancar el backend. El frontend usa `/api` y reenvía a NestJS dentro de la misma tarea.
 4. Revisar y aplicar el plan de `shared` en el estado compartido existente antes del primer despliegue. Comprobar permisos de los roles de ejecución y las políticas del registro. Sincronizar las variables de GitHub con `terraform output -json release_settings`, incluida `AWS_PROD_RECREATE_ROLE`. Conservar los digests de las entregas verificadas en ECR.
 
