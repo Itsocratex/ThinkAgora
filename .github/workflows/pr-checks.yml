@@ -60,10 +60,54 @@ jobs:
           name: frontend
           path: apps/frontend/*.log
 
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [simulado, integracion]
+    env:
+      MODO_CI: ${{ matrix.mode }}
+      DESPLIEGUE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --prefix apps/frontend
+      - if: matrix.mode == 'integracion'
+        env:
+          NEXT_PUBLIC_API_URL: /api
+          NEXT_PUBLIC_USE_MOCKS: 'false'
+        run: |
+          npm ci --prefix apps/backend
+          npm run build --prefix apps/backend
+          npm run build --prefix apps/frontend
+      - run: npm ci
+        working-directory: qa
+      - run: npx playwright install --with-deps chromium --only-shell
+        working-directory: qa
+      - name: Playwright
+        working-directory: qa
+        run: |
+          if [[ $MODO_CI == integracion ]]; then export BASE_URL=http://127.0.0.1:3100; fi
+          npm test
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: browser-${{ matrix.mode }}
+          if-no-files-found: error
+          path: |
+            qa/resultados/junit.xml
+            qa/informe
+            qa/evidencias
+
   pr-checks:
     name: Validate PR
     if: always()
-    needs: [infra, backend, frontend]
+    needs: [infra, backend, frontend, browser]
     runs-on: ubuntu-latest
     steps:
       - name: Require every validation
