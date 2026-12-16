@@ -22,6 +22,29 @@ run "shared" {
   command = apply
 
   assert {
+    condition = (
+      strcontains(aws_iam_role.recreate[0].assume_role_policy, ":environment:prod-recreate") &&
+      !strcontains(aws_iam_role_policy.recreate[0].policy, "/ephemeral/qa/") &&
+      [for stmt in jsondecode(aws_iam_role_policy.recreate[0].policy).Statement :
+        stmt.Action if strcontains(jsonencode(stmt.Resource), "/verified/")
+      ] == ["s3:GetObject"] &&
+      jsondecode(aws_iam_role_policy.verify_release[0].policy).Statement[0].Action == "s3:PutObject"
+    )
+    error_message = "Recrear PROD solo debe permitir lectura del registro y no debe modificar QA."
+  }
+
+  assert {
+    condition = alltrue([
+      for env, policy in aws_iam_role_policy.tunnel_token :
+      length(jsondecode(policy.policy).Statement[0].Resource) == 10 &&
+      alltrue([for arn in jsondecode(policy.policy).Statement[0].Resource :
+        strcontains(arn, "/llm/${env}/") || endswith(arn, "/cloudflare/${env}")
+      ])
+    ])
+    error_message = "Cada rol de ejecución necesita los parámetros de su propio entorno."
+  }
+
+  assert {
     condition = length(aws_cloudwatch_log_group.app) == 2 && alltrue([
       for env, group in aws_cloudwatch_log_group.app :
       group.name == "/ecs/thinkagora-${env}" && group.retention_in_days == 14 && group.tags.Environment == env

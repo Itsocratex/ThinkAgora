@@ -49,15 +49,20 @@ apply_plan() {
   terraform -chdir="$directory" apply -input=false -lock-timeout=120s "$scratch/environment.tfplan"
 }
 
+check_qa() {
+  : "${QA_OWNER:?Falta la entrega validada en QA}"
+  aws s3api get-object --bucket "$AWS_STATE_BUCKET" --key thinkagora/ephemeral/qa/lease.json "$scratch/qa.json" >/dev/null
+  jq -e --arg owner "$QA_OWNER" --arg sha "$GITHUB_SHA" --argjson images "$RELEASE_IMAGES" --argjson now "$(date +%s)" '
+    .environment == "qa" and .owner == $owner and .sha == $sha and .images == $images and .phase == "ready" and .expires_at > $now
+  ' "$scratch/qa.json" >/dev/null || { echo "La reserva de QA ha cambiado o vencido." >&2; exit 1; }
+}
+
 case $operation in
   check-qa)
-    [[ $environment == qa ]]
-    read_lease
-    jq -e --arg owner "$QA_OWNER" --arg sha "$GITHUB_SHA" --argjson images "$RELEASE_IMAGES" --argjson now "$(date +%s)" '
-      .owner == $owner and .sha == $sha and .images == $images and .phase == "ready" and .expires_at > $now
-    ' "$scratch/lease.json" >/dev/null || { echo 'QA venció o cambió de entrega.' >&2; exit 1; }
+    check_qa
     ;;
-  start)
+  start|recreate)
+    [[ $operation == start || $environment == prod ]] || exit 2
     : "${RELEASE_IMAGES:?Faltan los digests}"
     owner="${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
     group="/ecs/thinkagora-$environment"
@@ -66,12 +71,8 @@ case $operation in
       printf 'Comprueba el grupo %s y su retención mínima de 14 días en el stack shared.\n' "$group" >&2
       exit 1
     fi
-    if [[ $environment == prod ]]; then
-      : "${QA_OWNER:?Falta la entrega validada en QA}"
-      aws s3api get-object --bucket "$AWS_STATE_BUCKET" --key thinkagora/ephemeral/qa/lease.json "$scratch/qa.json" >/dev/null
-      jq -e --arg owner "$QA_OWNER" --arg sha "$GITHUB_SHA" --argjson images "$RELEASE_IMAGES" --argjson now "$(date +%s)" '
-        .owner == $owner and .sha == $sha and .images == $images and .phase == "ready" and .expires_at > $now
-      ' "$scratch/qa.json" >/dev/null
+    if [[ $environment == prod && $operation == start ]]; then
+      check_qa
     fi
     jq -n --arg env "$environment" --arg owner "$owner" --arg sha "$GITHUB_SHA" \
       --argjson images "$RELEASE_IMAGES" --argjson expires "$(( $(date +%s) + 3600 ))" \

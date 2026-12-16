@@ -140,13 +140,14 @@ resource "aws_iam_role_policy" "publisher" {
 
 output "release_settings" {
   value = local.shared ? {
-    AWS_REGION            = var.region
-    AWS_STATE_BUCKET      = var.state_bucket
-    AWS_PUBLISHER_ROLE    = aws_iam_role.publisher[0].arn
-    AWS_QA_DEPLOY_ROLE    = aws_iam_role.deploy["qa"].arn
-    AWS_PROD_DEPLOY_ROLE  = aws_iam_role.deploy["prod"].arn
-    AWS_QA_CLEANUP_ROLE   = aws_iam_role.cleanup["qa"].arn
-    AWS_PROD_CLEANUP_ROLE = aws_iam_role.cleanup["prod"].arn
+    AWS_REGION             = var.region
+    AWS_STATE_BUCKET       = var.state_bucket
+    AWS_PUBLISHER_ROLE     = aws_iam_role.publisher[0].arn
+    AWS_QA_DEPLOY_ROLE     = aws_iam_role.deploy["qa"].arn
+    AWS_PROD_RECREATE_ROLE = aws_iam_role.recreate[0].arn
+    AWS_PROD_DEPLOY_ROLE   = aws_iam_role.deploy["prod"].arn
+    AWS_QA_CLEANUP_ROLE    = aws_iam_role.cleanup["qa"].arn
+    AWS_PROD_CLEANUP_ROLE  = aws_iam_role.cleanup["prod"].arn
   } : null
 }
 
