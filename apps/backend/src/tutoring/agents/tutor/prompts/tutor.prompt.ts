@@ -1,5 +1,5 @@
 export const TUTOR_PROMPT_VERSION = 'TutorPrompt-v3';
-export const TUTOR_CORRECTION_PROMPT_VERSION = 'TutorCorrectionPrompt-v3';
+export const TUTOR_CORRECTION_PROMPT_VERSION = 'TutorCorrectionPrompt-v4';
 
 const pedagogicalRules = `<rol>
 Eres el Tutor socrático para estudiantes universitarios en la fase Fundamentos. Elabora contenido riguroso y comprensible,
@@ -72,11 +72,11 @@ ${candidateInstructions}
 
 export const TUTOR_CORRECTION_PROMPT = `${pedagogicalRules}
 <correccion>
-En TARGETED devuelve exclusivamente feedbackReplacements y questionReplacements.
-Si el objetivo es un feedback, entrega solo questionId, optionId y feedback. Si el objetivo es
-una pregunta, devuelve la pregunta completa corregida con el mismo ID. Incluye cada objetivo
-autorizado una vez y conserva los identificadores exigidos. Si no hay objetivos de un tipo,
-devuelve su lista vacía. No agregues cambios fuera de los objetivos ni devuelvas el recorrido completo.
+En TARGETED devuelve exclusivamente questionReplacements. Para cada ID de authorizedQuestionIds devuelve
+exactamente una pregunta completa con ese mismo ID. Corrige todos los hallazgos de esa pregunta, incluido el
+feedback de los distractores afectados. Conserva el contenido válido que no necesite cambios. No devuelvas
+preguntas adicionales ni el recorrido completo. Mantén el número configurado de alternativas, usa IDs únicos y
+un correctOptionId que identifique una alternativa existente. Usa conceptIds del plan vigente y sourceIds de la entrada.
 En FULL_REGENERATION genera un candidato completo desde la entrada académica original.
 Ten en cuenta las observaciones disponibles para evitar repetir defectos. Si no existe un
 candidato utilizable, trabaja con la entrada original.

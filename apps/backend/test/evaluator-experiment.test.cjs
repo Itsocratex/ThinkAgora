@@ -235,14 +235,14 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
 
   // 4. Separate models, prompt versions, rubric version, and no raw diagnostics without --diagnostics.
   assert.equal(tutorArt.promptVersion, TUTOR_PROMPT_VERSION);
-  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v1');
-  assert.equal(evalOutArt.rubricVersion, 'D11.5-v1');
+  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v2');
+  assert.equal(evalOutArt.rubricVersion, 'D11.5-v2');
   assert.notEqual(summary.models.tutor.effective, summary.models.evaluator.effective);
   assert.equal('rawProviderDiagnostics' in traceArt, false);
   assert.equal(traceArt.attempts.length, 3);
 });
 
-test('A pedagogically negative report (valid D11.5-v1 zeros + issues) finishes COMPLETED, never ERROR or FAILED', async (context) => {
+test('A pedagogically negative report (valid D11.5-v2 zeros + issues) finishes COMPLETED, never ERROR or FAILED', async (context) => {
   const dir = makeTempDir(context);
   const mockResponder = async ({ request, defaultResponder }) => {
     const base = await defaultResponder(request);

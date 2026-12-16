@@ -1,17 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import type {
+  CorrectionApplication,
   LearningPathCollaborators,
   StructuralValidation,
 } from '../graphs/learning-path/learning-path.collaborators';
 import {
   learningPathCandidateSchema,
-  targetedCorrectionOutputSchema,
 } from '../graphs/learning-path/learning-path.contracts';
 import type {
   CorrectionEvidence,
   CorrectionInput,
   CorrectionPlan,
-  CorrectionTarget,
   EvaluationResult,
   FallbackReplacements,
   FeedbackIssue,
@@ -25,11 +24,6 @@ export const DETERMINISTIC_FALLBACK_FEEDBACK =
   'Tu elección no es correcta. Revisa qué pide la pregunta y considera cuál de las alternativas representa mejor el concepto estudiado.';
 
 const pairKey = (questionId: string, optionId: string) => JSON.stringify([questionId, optionId]);
-const targetKey = (target: CorrectionTarget) => (
-  target.scope === 'QUESTION'
-    ? JSON.stringify(['QUESTION', target.questionId])
-    : JSON.stringify(['FEEDBACK', target.questionId, target.optionId])
-);
 
 function indexCandidateTargets(candidate: LearningPathCandidate) {
   const questionIds = new Set<string>();
@@ -54,17 +48,23 @@ export class LearningPathValidator implements GraphValidation {
     if (!parsed.success) {
       return {
         valid: false,
+        codes: ['CANDIDATE_SCHEMA'],
         diagnostics: parsed.error.issues.map(issue => `${issue.path.join('.') || 'candidate'}: ${issue.message}`),
       };
     }
 
     const diagnostics: string[] = [];
+    const codes = new Set<string>();
+    const report = (code: string, message: string) => {
+      codes.add(code);
+      diagnostics.push(message);
+    };
     const validCandidate = parsed.data;
 
     const sourceIds = new Set<string>();
     for (const source of input.academicContext.sources) {
       if (sourceIds.has(source.sourceId)) {
-        diagnostics.push(`Duplicate sourceId "${source.sourceId}" in input.`);
+        report('DUPLICATE_SOURCE_ID', `Duplicate sourceId "${source.sourceId}" in input.`);
       }
       sourceIds.add(source.sourceId);
     }
@@ -72,13 +72,14 @@ export class LearningPathValidator implements GraphValidation {
     const conceptIds = new Set<string>();
     for (const concept of validCandidate.conceptualPlan.concepts) {
       if (conceptIds.has(concept.id)) {
-        diagnostics.push(`Duplicate concept id "${concept.id}".`);
+        report('DUPLICATE_CONCEPT_ID', `Duplicate concept id "${concept.id}".`);
       }
       conceptIds.add(concept.id);
     }
 
     if (validCandidate.questions.length !== input.questionCount) {
-      diagnostics.push(
+      report(
+        'QUESTION_COUNT_MISMATCH',
         `Question count (${validCandidate.questions.length}) does not match configured questionCount (${input.questionCount}).`,
       );
     }
@@ -86,34 +87,35 @@ export class LearningPathValidator implements GraphValidation {
     const questionIds = new Set<string>();
     for (const question of validCandidate.questions) {
       if (questionIds.has(question.id)) {
-        diagnostics.push(`Duplicate question id "${question.id}".`);
+        report('DUPLICATE_QUESTION_ID', `Duplicate question id "${question.id}".`);
       }
       questionIds.add(question.id);
 
       const seenConcepts = new Set<string>();
       for (const conceptId of question.conceptIds) {
         if (seenConcepts.has(conceptId)) {
-          diagnostics.push(`Duplicate conceptId "${conceptId}" in question "${question.id}".`);
+          report('DUPLICATE_CONCEPT_REFERENCE', `Duplicate conceptId "${conceptId}" in question "${question.id}".`);
         }
         seenConcepts.add(conceptId);
         if (!conceptIds.has(conceptId)) {
-          diagnostics.push(`Unknown conceptId "${conceptId}" in question "${question.id}".`);
+          report('UNKNOWN_CONCEPT_REFERENCE', `Unknown conceptId "${conceptId}" in question "${question.id}".`);
         }
       }
 
       const seenSources = new Set<string>();
       for (const sourceId of question.sourceIds) {
         if (seenSources.has(sourceId)) {
-          diagnostics.push(`Duplicate sourceId "${sourceId}" in question "${question.id}".`);
+          report('DUPLICATE_SOURCE_REFERENCE', `Duplicate sourceId "${sourceId}" in question "${question.id}".`);
         }
         seenSources.add(sourceId);
         if (!sourceIds.has(sourceId)) {
-          diagnostics.push(`Unknown sourceId "${sourceId}" in question "${question.id}".`);
+          report('UNKNOWN_SOURCE_REFERENCE', `Unknown sourceId "${sourceId}" in question "${question.id}".`);
         }
       }
 
       if (question.options.length !== input.optionsPerQuestion) {
-        diagnostics.push(
+        report(
+          'OPTION_COUNT_MISMATCH',
           `Question "${question.id}" option count (${question.options.length}) does not match configured optionsPerQuestion (${input.optionsPerQuestion}).`,
         );
       }
@@ -124,40 +126,41 @@ export class LearningPathValidator implements GraphValidation {
 
       for (const option of question.options) {
         if (optionIds.has(option.id)) {
-          diagnostics.push(`Duplicate option id "${option.id}" in question "${question.id}".`);
+          report('DUPLICATE_OPTION_ID', `Duplicate option id "${option.id}" in question "${question.id}".`);
         }
         optionIds.add(option.id);
 
         if (option.id === question.correctOptionId) {
           correctMatches++;
           if (option.feedback !== undefined) {
-            diagnostics.push(`Correct option "${option.id}" in question "${question.id}" must not include feedback.`);
+            report('CORRECT_OPTION_HAS_FEEDBACK', `Correct option "${option.id}" in question "${question.id}" must not include feedback.`);
           }
           if (option.possibleMisconception !== undefined) {
-            diagnostics.push(
+            report(
+              'CORRECT_OPTION_HAS_MISCONCEPTION',
               `Correct option "${option.id}" in question "${question.id}" must not include possibleMisconception.`,
             );
           }
         } else {
           distractorCount++;
           if (option.possibleMisconception === undefined) {
-            diagnostics.push(`Distractor "${option.id}" in question "${question.id}" is missing possibleMisconception.`);
+            report('DISTRACTOR_MISSING_MISCONCEPTION', `Distractor "${option.id}" in question "${question.id}" is missing possibleMisconception.`);
           }
           if (option.feedback === undefined) {
-            diagnostics.push(`Distractor "${option.id}" in question "${question.id}" is missing feedback.`);
+            report('DISTRACTOR_MISSING_FEEDBACK', `Distractor "${option.id}" in question "${question.id}" is missing feedback.`);
           }
         }
       }
 
       if (correctMatches !== 1) {
-        diagnostics.push(`Question "${question.id}" must reference exactly one existing correctOptionId.`);
+        report('INVALID_CORRECT_OPTION', `Question "${question.id}" must reference exactly one existing correctOptionId.`);
       }
       if (distractorCount === 0) {
-        diagnostics.push(`Question "${question.id}" must contain at least one distractor.`);
+        report('MISSING_DISTRACTOR', `Question "${question.id}" must contain at least one distractor.`);
       }
     }
 
-    return diagnostics.length === 0 ? { valid: true } : { valid: false, diagnostics };
+    return diagnostics.length === 0 ? { valid: true } : { valid: false, diagnostics, codes: [...codes] };
   }
 
   validateReport(
@@ -180,100 +183,50 @@ export class LearningPathValidator implements GraphValidation {
     if (evidence.issues.length === 0) return null;
 
     const { questionIds, distractorPairs } = indexCandidateTargets(candidate);
-    const rawTargets: CorrectionTarget[] = [];
-
+    const authorized = new Set<string>();
     for (const issue of evidence.issues) {
-      if (issue.scope === 'QUESTION') {
-        if (!questionIds.has(issue.questionId)) return null;
-        rawTargets.push({ scope: 'QUESTION', questionId: issue.questionId });
-      } else if (issue.scope === 'FEEDBACK') {
-        if (!distractorPairs.has(pairKey(issue.questionId, issue.optionId))) return null;
-        rawTargets.push({ scope: 'FEEDBACK', questionId: issue.questionId, optionId: issue.optionId });
-      } else {
-        if (!issue.targets || issue.targets.length === 0) {
-          return { mode: 'FULL_REGENERATION' };
+      const targets = issue.scope === 'GLOBAL' ? issue.targets : [issue];
+      if (!targets?.length) return { mode: 'FULL_REGENERATION' };
+
+      for (const target of targets) {
+        if (!questionIds.has(target.questionId)
+          || (target.scope === 'FEEDBACK' && !distractorPairs.has(pairKey(target.questionId, target.optionId)))) {
+          return null;
         }
-        for (const target of issue.targets) {
-          if (target.scope === 'QUESTION') {
-            if (!questionIds.has(target.questionId)) return null;
-          } else if (!distractorPairs.has(pairKey(target.questionId, target.optionId))) {
-            return null;
-          }
-          rawTargets.push(target);
-        }
+        authorized.add(target.questionId);
       }
     }
 
-    const replacedQuestionIds = new Set(
-      rawTargets
-        .filter((target): target is Extract<CorrectionTarget, { scope: 'QUESTION' }> => target.scope === 'QUESTION')
-        .map(target => target.questionId),
-    );
-
-    const deduped = new Map<string, CorrectionTarget>();
-    for (const target of rawTargets) {
-      if (target.scope === 'FEEDBACK' && replacedQuestionIds.has(target.questionId)) {
-        continue;
-      }
-      const key = targetKey(target);
-      if (!deduped.has(key)) deduped.set(key, target);
-    }
-
-    const authorizedTargets = [...deduped.values()];
-    if (authorizedTargets.length === 0) return null;
-    const [first, ...rest] = authorizedTargets;
-    return { mode: 'TARGETED', authorizedTargets: [first, ...rest] };
+    const [first, ...rest] = authorized;
+    return first === undefined ? null : { mode: 'TARGETED', authorizedQuestionIds: [first, ...rest] };
   }
 
   applyCorrection(
     input: Extract<CorrectionInput, { mode: 'TARGETED' }>,
     replacements: TargetedCorrectionOutput,
-  ): LearningPathCandidate | null {
-    const parsed = targetedCorrectionOutputSchema.safeParse(replacements);
-    if (!parsed.success) return null;
-
-    const authorizedQuestionIds = new Set<string>();
-    const expectedKeys = new Set<string>();
-    for (const target of input.authorizedTargets) {
-      const key = targetKey(target);
-      if (expectedKeys.has(key)) return null;
-      expectedKeys.add(key);
-      if (target.scope === 'QUESTION') authorizedQuestionIds.add(target.questionId);
+  ): CorrectionApplication {
+    const authorized = new Set(input.authorizedQuestionIds);
+    if (authorized.size === 0 || authorized.size !== input.authorizedQuestionIds.length) {
+      return { reason: 'INVALID_TARGET_PLAN' };
     }
-    for (const target of input.authorizedTargets) {
-      if (target.scope === 'FEEDBACK' && authorizedQuestionIds.has(target.questionId)) {
-        return null;
+
+    const byId = new Map<string, LearningPathCandidate['questions'][number]>();
+    for (const replacement of replacements.questionReplacements) {
+      if (!authorized.has(replacement.id)) return { reason: 'REPLACEMENT_UNAUTHORIZED' };
+      if (byId.has(replacement.id)) return { reason: 'REPLACEMENT_DUPLICATE' };
+      if (input.candidate.questions.filter(question => question.id === replacement.id).length !== 1) {
+        return { reason: 'INVALID_TARGET_PLAN' };
       }
+      byId.set(replacement.id, replacement);
     }
+    if (byId.size !== authorized.size) return { reason: 'REPLACEMENT_MISSING' };
 
-    const next = structuredClone(input.candidate);
-    const appliedKeys = new Set<string>();
-
-    for (const replacement of parsed.data.questionReplacements) {
-      const key = JSON.stringify(['QUESTION', replacement.id]);
-      if (!expectedKeys.has(key) || appliedKeys.has(key)) return null;
-      const matches = next.questions
-        .map((question, index) => ({ question, index }))
-        .filter(({ question }) => question.id === replacement.id);
-      if (matches.length !== 1) return null;
-      next.questions[matches[0].index] = structuredClone(replacement);
-      appliedKeys.add(key);
-    }
-
-    for (const replacement of parsed.data.feedbackReplacements) {
-      const key = JSON.stringify(['FEEDBACK', replacement.questionId, replacement.optionId]);
-      if (!expectedKeys.has(key) || appliedKeys.has(key)) return null;
-      const matchingQuestions = next.questions.filter(question => question.id === replacement.questionId);
-      if (matchingQuestions.length !== 1) return null;
-      const question = matchingQuestions[0];
-      if (question.correctOptionId === replacement.optionId) return null;
-      const matchingOptions = question.options.filter(option => option.id === replacement.optionId);
-      if (matchingOptions.length !== 1) return null;
-      matchingOptions[0].feedback = replacement.feedback;
-      appliedKeys.add(key);
-    }
-
-    return appliedKeys.size === expectedKeys.size ? next : null;
+    return {
+      candidate: structuredClone({
+        ...input.candidate,
+        questions: input.candidate.questions.map(question => byId.get(question.id) ?? question),
+      }),
+    };
   }
 
   applyFallback(

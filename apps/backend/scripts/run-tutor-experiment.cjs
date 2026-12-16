@@ -60,44 +60,19 @@ function validateConfiguredCounts(questions, input) {
   };
 }
 
-const targetKey = target => (target.scope === 'QUESTION'
-  ? JSON.stringify(['QUESTION', target.questionId])
-  : JSON.stringify(['FEEDBACK', target.questionId, target.optionId]));
-
-const targetLabel = target => (target.scope === 'QUESTION'
-  ? `QUESTION:${target.questionId}`
-  : `FEEDBACK:${target.questionId}/${target.optionId}`);
-
-// The authorized targets come from the controlled defect / evaluation report, never from the response.
-function validateExactTarget(output, authorizedTargets) {
-  const expectedEntries = authorizedTargets.map(target => ({
-    key: targetKey(target),
-    label: targetLabel(target),
-  }));
-  const expectedKeys = new Set(expectedEntries.map(entry => entry.key));
-  const actualEntries = [
-    ...output.feedbackReplacements.map(item => ({
-      key: JSON.stringify(['FEEDBACK', item.questionId, item.optionId]),
-      label: `FEEDBACK:${item.questionId}/${item.optionId}`,
-    })),
-    ...output.questionReplacements.map(item => ({
-      key: JSON.stringify(['QUESTION', item.id]),
-      label: `QUESTION:${item.id}`,
-    })),
-  ];
+// The authorized IDs come from the controlled defect, never from the response.
+function validateExactTarget(output, authorizedQuestionIds) {
+  const expected = [...authorizedQuestionIds];
+  const actual = output.questionReplacements.map(question => question.id);
+  const authorized = new Set(expected);
   const counts = new Map();
-  for (const entry of actualEntries) {
-    const current = counts.get(entry.key);
-    counts.set(entry.key, { label: entry.label, count: (current?.count ?? 0) + 1 });
-  }
-  const missing = expectedEntries.filter(entry => !counts.has(entry.key)).map(entry => entry.label);
-  const extra = [...counts.entries()].filter(([key]) => !expectedKeys.has(key)).map(([, { label }]) => label);
-  const duplicates = [...counts.values()].filter(({ count }) => count > 1).map(({ label }) => label);
+  for (const id of actual) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const missing = expected.filter(id => !counts.has(id));
+  const extra = [...counts.keys()].filter(id => !authorized.has(id));
+  const duplicates = [...counts].filter(([, count]) => count > 1).map(([id]) => id);
   return {
     exactTarget: missing.length === 0 && extra.length === 0 && duplicates.length === 0,
-    expected: expectedEntries.map(entry => entry.label),
-    actual: actualEntries.map(entry => entry.label),
-    missing, extra, duplicates,
+    expected, actual, missing, extra, duplicates,
   };
 }
 
@@ -128,7 +103,7 @@ function validateBaseline(prior, learningPathInput, fixtureHash) {
       mode: 'TARGETED',
       learningPathInput,
       candidate,
-      authorizedTargets: [target],
+      authorizedQuestionIds: [question.id],
       issues: [{
         ...target,
         criterion: 'indirectness',
@@ -164,11 +139,22 @@ function assess(output, input, correction) {
       actual: { optionsPerQuestion: replacements.map(question => ({ questionId: question.id, options: question.options.length })) },
     };
     validation.counts = { baseline: validateConfiguredCounts(correction.candidate.questions, input), replacements: replacementCounts };
-    validation.target = validateExactTarget(output, correction.authorizedTargets);
+    validation.target = validateExactTarget(output, correction.authorizedQuestionIds);
     const configuredCountsMatch = validation.counts.baseline.passed && replacementCounts.passed;
     structure = { schemaAccepted: true, configuredCountsMatch, exactTarget: validation.target.exactTarget };
     if (!configuredCountsMatch) failures.push({ reason: 'CONFIGURED_COUNTS_MISMATCH', detail: validation.counts });
-    if (!validation.target.exactTarget) failures.push({ reason: 'INEXACT_TARGET', detail: validation.target });
+    if (!validation.target.exactTarget) {
+      failures.push({ reason: 'INEXACT_TARGET', detail: validation.target });
+    } else {
+      const { questionId, optionId } = correction.issues[0];
+      const question = replacements.find(item => item.id === questionId);
+      const before = correction.candidate.questions.find(item => item.id === questionId);
+      const option = question.options.find(item => item.id === optionId);
+      const injectedFeedback = before.options.find(item => item.id === optionId).feedback;
+      if (!option?.feedback || option.id === question.correctOptionId || option.feedback.trim() === injectedFeedback.trim()) {
+        failures.push({ reason: 'CONTROLLED_FEEDBACK_NOT_REPLACED' });
+      }
+    }
   } else {
     validation.counts = validateConfiguredCounts(output.questions, input);
     structure = {
@@ -255,7 +241,8 @@ async function main(argv = process.argv.slice(2), overrides = {}) {
     : item, 2);
 
   await mkdir(resultDirectory, { recursive: true, mode: 0o700 });
-  const resultPath = resolve(resultDirectory, `${scenario}.json`);
+  const resultName = scenario === 'T04' ? `${scenario}-${promptVersion}.json` : `${scenario}.json`;
+  const resultPath = resolve(resultDirectory, resultName);
   const record = { scenario, promptVersion, fixtureSha256, config, tariff, startedAt: new Date().toISOString() };
   try {
     await writeFile(resultPath, serialize({ ...record, status: 'STARTED' }), { flag: 'wx', mode: 0o600 });
@@ -314,7 +301,7 @@ async function main(argv = process.argv.slice(2), overrides = {}) {
         ? estimateUsd(metrics.inputTokens, metrics.outputTokens)
         : null,
       controlledDefect: correction?.issues[0] ?? null,
-      authorizedTargets: correction?.authorizedTargets ?? null,
+      authorizedQuestionIds: correction?.authorizedQuestionIds ?? null,
       reproduction: {
         argv,
         sourcePath,

@@ -131,7 +131,7 @@ test('evaluationResultSchema generates an explicit JSON Schema for non-strict to
   assert.deepEqual(refinedSchema, schema);
   assert.equal(schema.type, 'object');
   assert.equal(schema.additionalProperties, false);
-  assert.equal(schema.properties.rubricVersion.const, 'D11.5-v1');
+  assert.equal(schema.properties.rubricVersion.const, 'D11.5-v2');
 
   const questionCriteria = schema.properties.questionChecks.items.properties.criteria;
   const feedbackCriteria = schema.properties.feedbackChecks.items.properties.criteria;
@@ -199,7 +199,7 @@ test('evaluationResultSchema rejects missing criteria, unknown criteria, non-bin
   }
 
   const wrongRubric = makeReport();
-  wrongRubric.rubricVersion = 'D11.5-v2';
+  wrongRubric.rubricVersion = 'D11.5-v1';
   assert.equal(evaluationResultSchema.safeParse(wrongRubric).success, false);
 
   const emptyInstruction = makeReport();

@@ -122,7 +122,7 @@ function fixture(context, respond = () => makeReport(), envOverrides = {}) {
   return { evaluator: new EvaluatorAgent(llm), llm, calls };
 }
 
-test('Evaluator makes one ordinary call with versioned prompt, academic sources, candidate and D11.5-v1 schema', async (context) => {
+test('Evaluator makes one ordinary call with versioned prompt, academic sources, candidate and D11.5-v2 schema', async (context) => {
   const expected = makeReport();
   const { evaluator, llm, calls } = fixture(context, () => expected);
   const budget = llm.createBudget();
@@ -141,14 +141,14 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
   const [system, user] = request.messages;
   assert.equal(system.role, 'system');
   assert.equal(user.role, 'user');
-  assert.match(system.content, /D11\.5-v1/);
+  assert.match(system.content, /D11\.5-v2/);
   assert.match(system.content, /narrativeConsistency/);
   assert.match(system.content, /<narrative_theme>/);
-  assert.match(system.content, /mención superficial/);
-  assert.match(system.content, /búsqueda literal de palabras clave/);
-  assert.match(system.content, /concentraciones evidentes/);
-  assert.match(system.content, /secuencias predecibles/);
-  assert.match(system.content, /distribución matemática rígida/);
+  assert.match(system.content, /defecto sustantivo/);
+  assert.match(system.content, /única respuesta correcta defendible/);
+  assert.match(system.content, /aplicaciones sencillas propias de Fundamentos/);
+  assert.match(system.content, /posiciones correctas por sí solas no justifican un 0/);
+  assert.match(system.content, /pista que permite acertar sin comprender el concepto/);
   assert.match(system.content, /diagnosticPrudence/);
   assert.match(system.content, /suggestions/);
   assert.match(system.content, /omite completamente la propiedad targets/);
@@ -156,7 +156,7 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
   assert.doesNotMatch(system.content, /Variables|Fútbol|Proporciones|Cocina/);
 
   for (const fragment of [
-    '<rubric_version>D11.5-v1</rubric_version>',
+    '<rubric_version>D11.5-v2</rubric_version>',
     '<subject>Matemáticas</subject>',
     '<topic>Proporciones</topic>',
     '<learning_objective>Distinguir razones equivalentes en contextos cotidianos</learning_objective>',
@@ -723,11 +723,9 @@ test('indirectness answer-position pattern scenarios (6 questions, 4 options, si
 
   const cases = [
     {
-      label: 'seis respuestas correctas en A -> patrón detectado (indirectness 0)',
+      label: 'seis respuestas correctas en A sin una pista en el contenido -> indirectness 1',
       positions: ['A', 'A', 'A', 'A', 'A', 'A'],
-      failingIds: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'],
-      reason: 'Todas las respuestas correctas están concentradas en la opción A, formando un patrón predecible por posición.',
-      instruction: 'Redistribuir la ubicación de la alternativa correcta para eliminar la concentración en A.',
+      failingIds: [],
     },
     {
       label: 'distribución variada sin patrón evidente -> aprueba (indirectness 1)',
@@ -740,17 +738,19 @@ test('indirectness answer-position pattern scenarios (6 questions, 4 options, si
       failingIds: [],
     },
     {
-      label: 'secuencia deliberadamente predecible A-B-C-D-A-B -> patrón detectado (indirectness 0)',
+      label: 'el enunciado revela la opción correcta -> indirectness 0 incluso con posiciones variadas',
       positions: ['A', 'B', 'C', 'D', 'A', 'B'],
-      failingIds: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'],
-      reason: 'Las respuestas correctas siguen la secuencia cíclica predecible A-B-C-D-A-B.',
-      instruction: 'Romper la secuencia cíclica reubicando las opciones correctas sin patrón predecible.',
+      failingIds: ['q1'],
+      clue: 'La opción A contiene la respuesta.',
+      reason: 'El enunciado indica directamente la opción correcta.',
+      instruction: 'Retirar la indicación de la respuesta del enunciado.',
     },
   ];
 
   for (const scenario of cases) {
     await context.test(scenario.label, async (subtest) => {
       const cand = makeSixQuestionCandidate(scenario.positions);
+      if (scenario.clue) cand.questions[0].statement += ` ${scenario.clue}`;
       const simulatedReport = makeSixQuestionReport(
         scenario.positions, scenario.failingIds, scenario.reason, scenario.instruction,
       );

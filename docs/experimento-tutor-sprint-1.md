@@ -17,11 +17,11 @@ npm run experiment:tutor -- T03 --run
 npm run experiment:tutor -- T04 --run
 ```
 
-T01 a T03 generan el recorrido con la misma entrada. T04 toma T01 como base por defecto. Sustituye deliberadamente un feedback por el texto de la opción correcta y registra la salida dirigida para ese distractor. Para usar otro recorrido de base, pasa la ruta al Markdown y al JSON antes de `--run`.
+T01 a T03 generan el recorrido con la misma entrada. T04 toma T01 como base por defecto. Sustituye deliberadamente un feedback por el texto de la opción correcta y solicita un reemplazo completo de la pregunta autorizada. Conserva su resultado en `T04-<versión-del-prompt>.json`. Para usar otro recorrido de base, pasa la ruta al Markdown y al JSON antes de `--run`.
 
 Cada escenario registra una única ejecución en `apps/backend/experiments/results/tutor-v1/`, excluida de Git. Se guardan las salidas completas aceptadas por el esquema, los fallos normalizados, tokens disponibles, duración y costo estimado. Si faltan métricas de algún intento, el costo corresponde solo a los tokens reportados. Los límites por llamada y el reintento los controla el mismo `LlmService`.
 
-El experimento usa Sonnet 4.6, 8192 tokens de salida y 60 000 tokens por ejecución. T03 usa 120 s por llamada para contrastar el timeout observado en T01 y T02. Los demás escenarios usan 60 s por llamada. El plazo experimental de 180 s se aplica mediante una instancia del mismo `LlmBudget` dentro del runner. La aplicación conserva el máximo de 90 s aplicado por `LlmService.createBudget()`. La tarifa base es 3 USD por millón de tokens de entrada y 15 USD por millón de salida. A 8192 tokens de salida son 0,12288 USD por intento, más entrada. [Tarifa de Anthropic](https://platform.claude.com/docs/en/models/sonnet-4-6/overview)
+El experimento usa Sonnet 4.6, 8192 tokens de salida y 60 000 tokens por ejecución. T03 usa 120 s por llamada para contrastar el timeout observado en T01 y T02. Los demás escenarios usan 60 s por llamada. El plazo experimental de 180 s se aplica mediante una instancia del mismo `LlmBudget` dentro del runner. En el Backend normal el plazo global parte de 90 s y es configurable hasta 240 s. La tarifa base es 3 USD por millón de tokens de entrada y 15 USD por millón de salida. A 8192 tokens de salida son 0,12288 USD por intento, más entrada. [Tarifa de Anthropic](https://platform.claude.com/docs/en/models/sonnet-4-6/overview)
 
 Para la revisión humana, contrasta el plan, las justificaciones y las preguntas con la fuente. Revisa cobertura priorizada, progresión, reflexión, respuesta única, plausibilidad, narrativa y feedback indirecto y prudente. La revisión de estructura que registra el runner se limita al esquema y las cantidades o el alcance del reemplazo.
 

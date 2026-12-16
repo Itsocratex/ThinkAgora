@@ -134,36 +134,36 @@ test('document content and source identifiers cannot escape their XML boundaries
   assert.doesNotMatch(user, /<role>/);
 });
 
-test('targeted correction of feedback uses only the replacement schema and passes the authorized finding', async (context) => {
-  const output = {
-    feedbackReplacements: [{ questionId: 'q1', optionId: 'B', feedback: '¿Qué se mantiene al ampliar una receta?' }],
-    questionReplacements: [],
-  };
+test('a feedback finding requests one complete authorized question', async (context) => {
+  const question = structuredClone(candidate.questions[0]);
+  question.options[1].feedback = '¿Qué se mantiene al ampliar una receta?';
+  const output = { questionReplacements: [question] };
   const { tutor, llm, calls } = fixture(context, () => output);
   const budget = llm.createBudget();
   assert.deepEqual(await tutor.correctLearningPath({
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }],
+    authorizedQuestionIds: ['q1'],
     issues: [finding],
   }, budget), output);
   const { request } = calls[0];
   assert.equal(calls.length, 1);
   assert.equal(request.schema, tutorCorrectionOutput.schema);
   assert.equal(request.promptVersion, TUTOR_CORRECTION_PROMPT_VERSION);
-  assert.match(request.messages[0].content, /No agregues cambios fuera de los objetivos/);
+  assert.match(request.messages[0].content, /exactamente una pregunta completa con ese mismo ID/);
+  assert.match(request.messages[0].content, /No devuelvas\s+preguntas adicionales/);
   assert.match(request.messages[1].content, /<modo>TARGETED<\/modo>/);
-  assert.match(request.messages[1].content, /&quot;authorizedTargets&quot;/);
+  assert.match(request.messages[1].content, /&quot;authorizedQuestionIds&quot;/);
   assert.match(request.messages[1].content, /&quot;indirectness&quot;/);
   assert.equal(budget.snapshot().calls, 1);
 });
 
 test('targeted question correction returns the complete question with its original ID', async (context) => {
   const question = { ...candidate.questions[0], statement: '¿Qué ajuste conserva la relación de la receta?' };
-  const output = { feedbackReplacements: [], questionReplacements: [question] };
+  const output = { questionReplacements: [question] };
   const { tutor, llm, calls } = fixture(context, () => output);
   const correction = {
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'QUESTION', questionId: question.id }],
+    authorizedQuestionIds: [question.id],
     diagnostics: ['Reformular el enunciado.'],
   };
 
@@ -200,7 +200,7 @@ test('a complete candidate is rejected as the output of targeted correction', as
 
   await assert.rejects(tutor.correctLearningPath({
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }],
+    authorizedQuestionIds: ['q1'],
     issues: [finding],
   }, budget), { code: 'INVALID_OUTPUT' });
   assert.equal(calls.length, 1);
@@ -314,15 +314,15 @@ test('complete question corrections take the same normalization path and still r
   const correct = replacementQuestion.options[0];
   correct.feedback = '';
   correct.possibleMisconception = ' \t ';
-  const output = { feedbackReplacements: [], questionReplacements: [replacementQuestion] };
+  const output = { questionReplacements: [replacementQuestion] };
   const { tutor, llm, calls } = fixture(context, () => output);
   const correction = {
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'QUESTION', questionId: 'q1' }], diagnostics: ['Ajustar enunciado.'],
+    authorizedQuestionIds: ['q1'], diagnostics: ['Ajustar enunciado.'],
   };
 
   assert.deepEqual(await tutor.correctLearningPath(correction, llm.createBudget()),
-    { feedbackReplacements: [], questionReplacements: [candidate.questions[0]] });
+    { questionReplacements: [candidate.questions[0]] });
   assert.equal(correct.feedback, '');
   assert.equal(correct.possibleMisconception, ' \t ');
   const [, distractor] = replacementQuestion.options;
@@ -336,22 +336,17 @@ test('complete question corrections take the same normalization path and still r
   assert.equal(calls.length, 5);
 });
 
-test('feedback-only corrections reject empty or whitespace feedback', async (context) => {
-  const replacement = { questionId: 'q1', optionId: 'B', feedback: '' };
+test('targeted correction rejects the former standalone feedback patch without retry', async (context) => {
   const { tutor, llm, calls } = fixture(context, () => ({
-    feedbackReplacements: [replacement], questionReplacements: [],
+    questionReplacements: [],
+    feedbackReplacements: [{ questionId: 'q1', optionId: 'B', feedback: '¿Qué cambia?' }],
   }));
-  const correction = {
-    mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }], issues: [finding],
-  };
-  for (const value of ['', ' \t\n ']) {
-    replacement.feedback = value;
-    const budget = llm.createBudget();
-    await assert.rejects(tutor.correctLearningPath(correction, budget), { code: 'INVALID_OUTPUT' });
-    assert.equal(budget.snapshot().retries, 0);
-  }
-  assert.equal(calls.length, 2);
+  const budget = llm.createBudget();
+  await assert.rejects(tutor.correctLearningPath({
+    mode: 'TARGETED', learningPathInput: input, candidate, authorizedQuestionIds: ['q1'], issues: [finding],
+  }, budget), { code: 'INVALID_OUTPUT' });
+  assert.equal(budget.snapshot().retries, 0);
+  assert.equal(calls.length, 1);
 });
 
 test('full regeneration applies the same candidate normalizer', async (context) => {
@@ -372,7 +367,7 @@ test('the Anthropic tool receives the original JSON Schemas with optional non-nu
     const [tool] = body.tools;
     schemas.push(tool.input_schema);
     const output = tool.input_schema.properties.questionReplacements
-      ? { feedbackReplacements: [], questionReplacements: [candidate.questions[0]] }
+      ? { questionReplacements: [candidate.questions[0]] }
       : candidate;
     return Response.json({
       id: 'msg_fixture', type: 'message', role: 'assistant', model: mockEnv.LLM_TUTOR_MODEL,
@@ -388,7 +383,7 @@ test('the Anthropic tool receives the original JSON Schemas with optional non-nu
   await tutor.generateLearningPath(input, llm.createBudget());
   await tutor.correctLearningPath({
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'QUESTION', questionId: 'q1' }], diagnostics: ['Ajustar enunciado.'],
+    authorizedQuestionIds: ['q1'], diagnostics: ['Ajustar enunciado.'],
   }, llm.createBudget());
   assert.equal(fetch.mock.callCount(), 2);
   assert.deepEqual(schemas, [learningPathCandidateSchema, targetedCorrectionOutputSchema]

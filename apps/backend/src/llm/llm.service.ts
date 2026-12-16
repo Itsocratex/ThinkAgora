@@ -16,8 +16,8 @@ export class LlmService {
     @Inject(LlmConfig) private readonly config: LlmConfig,
   ) {}
 
-  createBudget(): LlmBudget {
-    return new LlmBudget(this.config.executionLimits());
+  createBudget(captureAttempts = false): LlmBudget {
+    return new LlmBudget(this.config.executionLimits(), captureAttempts);
   }
 
   assertCanGenerate(agent: LlmAgent, budget: LlmBudget): void {
@@ -130,7 +130,6 @@ export class LlmService {
       if (timer !== undefined) clearTimeout(timer);
       if (!settled) settle();
       const model = response?.model && /^claude-[a-z0-9-]+$/.test(response.model) ? response.model : config.model;
-      if (outcome === 'OK') budget.lastSuccessfulOutput = { model, promptVersion: request.promptVersion };
       if (diagnostics) {
         diagnostics.push({
           executionId: budget.executionId,
@@ -155,13 +154,15 @@ export class LlmService {
           failure: diagnosticFailure,
         });
       }
-      this.logger.log({
+      const trace = {
         event: 'llm.attempt',
         executionId: budget.executionId,
         attempt,
         agent: request.agent,
         promptVersion: request.promptVersion,
         model,
+        timeoutMs,
+        maxOutputTokens: config.maxOutputTokens,
         finishReason: knownFinishReason(response?.finishReason),
         latencyMs: Math.round(performance.now() - startedAt),
         inputTokens: usage?.inputTokens,
@@ -170,7 +171,9 @@ export class LlmService {
         retry,
         ...(outcome === 'INVALID_OUTPUT' && diagnosticFailure ? { failure: diagnosticFailure } : {}),
         execution: budget.snapshot(),
-      });
+      };
+      budget.attempts?.push(trace);
+      this.logger.log(trace);
     }
   }
 }

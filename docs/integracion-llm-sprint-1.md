@@ -66,7 +66,34 @@ NEXT_PUBLIC_USE_MOCKS=false
 NEXT_PUBLIC_API_URL=http://localhost:8080
 ```
 
-Desde `apps/frontend`, ejecuta `npm run dev` y abre `http://localhost:3000`. Testing y Discovery revisan la calidad pedagógica de los recorridos experimentales. La pantalla de cierre sigue a cargo de Frontend.
+Desde `apps/frontend`, ejecuta `npm run dev` y abre `http://localhost:3000`. Testing y Discovery revisan la calidad pedagógica de los recorridos experimentales. Frontend muestra la pantalla de cierre al recibir `COMPLETED`.
+
+## Sesión local con Evaluador y evidencia
+
+Tras autorizar el uso de Claude, conserva la credencial, los modelos y los límites aprobados en `apps/backend/.env`. Desde `apps/backend` ejecuta en PowerShell:
+
+```powershell
+$env:NODE_ENV = 'development'
+$env:THINKAGORA_EXPERIMENTAL_TUTOR_ONLY = 'false'
+$env:THINKAGORA_CAPTURE_SESSION_EVIDENCE = 'true'
+npm run build
+node --env-file=.env dist/main.js
+```
+
+Levanta Frontend con la configuración anterior y abre una sesión de Variables. El flujo ordinario usa `TutorPrompt-v3`, `TutorCorrectionPrompt-v4`, `EvaluatorPrompt-v2` y `D11.5-v2`. Sigue las interacciones hasta `COMPLETED` si la preparación publica el recorrido.
+
+La captura local es optativa en ambos modos y se desactiva en producción. Por cada preparación resuelta, incluso si termina en `ERROR`, guarda un directorio `apps/backend/.artifacts/generated-sessions/<fecha-UTC>--<sessionId>--<executionId>/`, excluido de Git. Los JSON planos de ejecuciones anteriores permanecen en su ubicación.
+
+| Archivo | Contenido |
+| --- | --- |
+| `input.json` | Tema, objetivo, configuración narrativa e identificadores y SHA-256 de las fuentes. |
+| `tutor-output.json` | Candidatos estructurados por revisión y reemplazos dirigidos asociados a su revisión base. |
+| `evaluator-input.json` y `evaluator-output.json` | Revisiones evaluadas, informes estructurados y validez contextual. Tutor-only registra `NOT_RUN`. |
+| `backend-validation.json` | Decisiones, criterios incumplidos y diagnósticos de validación, corrección y fallback. |
+| `execution-trace.json` | Intentos, versiones, modelos, latencias, tokens disponibles y presupuesto. |
+| `summary.json` | Resultado terminal, versión de rúbrica y recorrido publicado cuando exista. Se escribe al final. |
+
+La evidencia incluye soluciones, justificaciones y feedback para revisión interna. Los cuerpos de fuentes, prompts, credenciales y respuestas brutas del proveedor quedan fuera de la captura. Conserva los paquetes en el entorno local autorizado. Si la escritura falla, el Backend registra `learning-path.artifact-write-failed` y mantiene el resultado HTTP de la sesión.
 
 ## Verificación local
 

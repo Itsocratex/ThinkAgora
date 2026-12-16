@@ -7,7 +7,6 @@ const MAX_RETRIES = 1;
 
 export class LlmBudget {
   readonly executionId = randomUUID();
-  lastSuccessfulOutput: { model: string; promptVersion: string } | null = null;
   private readonly startedAt = performance.now();
   private calls = 0;
   private retries = 0;
@@ -17,7 +16,11 @@ export class LlmBudget {
   private outputTokens = 0;
   private attemptsWithoutUsage = 0;
 
-  constructor(private readonly limits: { timeoutMs: number; maxTokens: number }) {}
+  readonly attempts?: Record<string, unknown>[];
+
+  constructor(private readonly limits: { timeoutMs: number; maxTokens: number }, captureAttempts = false) {
+    if (captureAttempts) this.attempts = [];
+  }
 
   remainingMs(): number {
     return Math.max(0, Math.floor(this.limits.timeoutMs - (performance.now() - this.startedAt)));

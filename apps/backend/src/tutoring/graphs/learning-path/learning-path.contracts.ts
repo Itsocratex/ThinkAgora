@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { LlmErrorCode } from '../../../llm/llm-error';
-import type { LlmBudget } from '../../../llm/llm-budget';
 
 const text = z.string().min(1).refine(value => value.trim().length > 0);
 const ids = z.array(text).min(1);
@@ -48,7 +47,7 @@ export const learningPathCandidateSchema = z.strictObject({
   questions: z.array(questionSchema).min(1),
 });
 
-export const RUBRIC_VERSION = 'D11.5-v1';
+export const RUBRIC_VERSION = 'D11.5-v2';
 
 export const QUESTION_CRITERIA = [
   'academicFidelity',
@@ -146,10 +145,8 @@ const feedbackReplacementSchema = z.strictObject({ questionId: text, optionId: t
 export const fallbackReplacementsSchema = z.array(feedbackReplacementSchema).min(1);
 
 export const targetedCorrectionOutputSchema = z.strictObject({
-  feedbackReplacements: z.array(feedbackReplacementSchema),
   questionReplacements: z.array(questionSchema),
-}).refine(({ feedbackReplacements, questionReplacements }) =>
-  feedbackReplacements.length + questionReplacements.length > 0);
+});
 
 export type LearningPathInput = z.infer<typeof learningPathInputSchema>;
 export type LearningPathCandidate = z.infer<typeof learningPathCandidateSchema>;
@@ -166,7 +163,7 @@ export type FallbackReplacements = z.infer<typeof fallbackReplacementsSchema>;
 
 export type CorrectionEvidence = { issues: EvaluationIssue[] } | { diagnostics: string[] };
 export type CorrectionPlan =
-  | { mode: 'TARGETED'; authorizedTargets: [CorrectionTarget, ...CorrectionTarget[]] }
+  | { mode: 'TARGETED'; authorizedQuestionIds: [string, ...string[]] }
   | { mode: 'FULL_REGENERATION' };
 
 export type CorrectionInput =
@@ -189,10 +186,5 @@ export type PreparationErrorCode =
 
 export type PreparationResult =
   | { status: 'APPROVED'; learningPath: LearningPathCandidate; fallbackTargets: CorrectionTarget[] }
-  | {
-    status: 'EXPERIMENTAL';
-    learningPath: LearningPathCandidate;
-    generation: LlmBudget['lastSuccessfulOutput'];
-    metrics: ReturnType<LlmBudget['snapshot']>;
-  }
+  | { status: 'EXPERIMENTAL'; learningPath: LearningPathCandidate }
   | { status: 'ERROR'; error: { code: PreparationErrorCode; llmCode?: LlmErrorCode } };

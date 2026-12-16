@@ -116,10 +116,10 @@ test('planCorrection plans FULL_REGENERATION for structural/unlocalized global d
         { scope: 'FEEDBACK', questionId: 'q1', optionId: 'B', criterion: 'diagnosticPrudence', reason: 'Cerrado.', correctionInstruction: 'Cambiar.' },
       ],
     }),
-    { mode: 'TARGETED', authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }] },
+    { mode: 'TARGETED', authorizedQuestionIds: ['q1'] },
   );
 
-  // Question replacement absorbs feedback targets on that same question (D11.5).
+  // Several findings on the same question yield one authorized ID.
   assert.deepEqual(
     validator.planCorrection(input, candidate, {
       issues: [
@@ -130,10 +130,7 @@ test('planCorrection plans FULL_REGENERATION for structural/unlocalized global d
     }),
     {
       mode: 'TARGETED',
-      authorizedTargets: [
-        { scope: 'QUESTION', questionId: 'q1' },
-        { scope: 'FEEDBACK', questionId: 'q2', optionId: 'C' },
-      ],
+      authorizedQuestionIds: ['q1', 'q2'],
     },
   );
 
@@ -145,7 +142,7 @@ test('planCorrection plans FULL_REGENERATION for structural/unlocalized global d
         targets: [{ scope: 'QUESTION', questionId: 'q2' }],
       }],
     }),
-    { mode: 'TARGETED', authorizedTargets: [{ scope: 'QUESTION', questionId: 'q2' }] },
+    { mode: 'TARGETED', authorizedQuestionIds: ['q2'] },
   );
 
   // Unknown target rejects plan.
@@ -157,58 +154,28 @@ test('planCorrection plans FULL_REGENERATION for structural/unlocalized global d
   );
 });
 
-test('applyCorrection merges only exact authorized targets and rejects unauthorized, missing, duplicate or correct-option patches', () => {
+test('applyCorrection replaces only authorized questions atomically and preserves the original order', () => {
   const candidate = makeCandidate();
-  const baseCorrection = {
-    mode: 'TARGETED',
-    learningPathInput: input,
-    candidate,
-    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }],
-    issues: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B', criterion: 'indirectness', reason: 'x', correctionInstruction: 'y' }],
-  };
+  const plan = { mode: 'TARGETED', learningPathInput: input, candidate, authorizedQuestionIds: ['q1'] };
+  const first = { ...candidate.questions[0], statement: 'Pregunta corregida' };
+  const second = { ...candidate.questions[1], statement: 'Otra pregunta corregida' };
+  const original = structuredClone(candidate);
+  const merged = validator.applyCorrection(plan, { questionReplacements: [first] }).candidate;
+  assert.deepEqual(merged, { ...candidate, questions: [first, candidate.questions[1]] });
+  const both = validator.applyCorrection({ ...plan, authorizedQuestionIds: ['q1', 'q2'] },
+    { questionReplacements: [second, first] }).candidate;
+  assert.deepEqual(both.questions, [first, second]);
 
-  const merged = validator.applyCorrection(baseCorrection, {
-    feedbackReplacements: [{ questionId: 'q1', optionId: 'B', feedback: '¿Qué parte conserva su nombre?' }],
-    questionReplacements: [],
-  });
-  assert.ok(merged);
-  assert.equal(merged.questions[0].options[1].feedback, '¿Qué parte conserva su nombre?');
-  assert.equal(merged.questions[0].options[2].feedback, candidate.questions[0].options[2].feedback);
-  // Original candidate must remain unmutated.
-  assert.equal(candidate.questions[0].options[1].feedback, '¿Qué conserva su etiqueta?');
-
-  // Unauthorized distractor rejected.
-  assert.equal(validator.applyCorrection(baseCorrection, {
-    feedbackReplacements: [{ questionId: 'q1', optionId: 'C', feedback: 'No autorizado' }],
-    questionReplacements: [],
-  }), null);
-
-  // Duplicate replacement rejected.
-  assert.equal(validator.applyCorrection(baseCorrection, {
-    feedbackReplacements: [
-      { questionId: 'q1', optionId: 'B', feedback: 'Uno' },
-      { questionId: 'q1', optionId: 'B', feedback: 'Dos' },
-    ],
-    questionReplacements: [],
-  }), null);
-
-  // Patching correct option rejected even if listed.
-  assert.equal(validator.applyCorrection(
-    { ...baseCorrection, authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'A' }] },
-    { feedbackReplacements: [{ questionId: 'q1', optionId: 'A', feedback: 'Prohibido' }], questionReplacements: [] },
-  ), null);
-
-  // Missing one of two authorized targets rejected.
-  assert.equal(validator.applyCorrection(
-    {
-      ...baseCorrection,
-      authorizedTargets: [
-        { scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' },
-        { scope: 'FEEDBACK', questionId: 'q2', optionId: 'C' },
-      ],
-    },
-    { feedbackReplacements: [{ questionId: 'q1', optionId: 'B', feedback: 'Solo uno' }], questionReplacements: [] },
-  ), null);
+  for (const [replacements, reason] of [
+    [[], 'REPLACEMENT_MISSING'],
+    [[first, second], 'REPLACEMENT_UNAUTHORIZED'],
+    [[first, first], 'REPLACEMENT_DUPLICATE'],
+  ]) {
+    assert.deepEqual(validator.applyCorrection(plan, { questionReplacements: replacements }), { reason });
+  }
+  assert.deepEqual(validator.applyCorrection({ ...plan, authorizedQuestionIds: ['q1', 'q2'] },
+    { questionReplacements: [first] }), { reason: 'REPLACEMENT_MISSING' });
+  assert.deepEqual(candidate, original);
 });
 
 test('applyFallback returns deduplicated deterministic feedback and rejects correct option targets', () => {

@@ -33,27 +33,32 @@ El diseño toma como fuente `docs/arquitectura.md`, `docs/decisiones/README.md` 
 
 ### Responsabilidad de `LearningPathValidator`
 
-`LearningPathValidator` implementa las cinco operaciones deterministas requeridas por `LearningPathGraph` según `D11.5-v1`:
+`LearningPathValidator` implementa las operaciones deterministas requeridas por `LearningPathGraph` para `D11.5-v2`.
 
 - `validateCandidate`: valida el candidato contra Zod y verifica `questionCount`, `optionsPerQuestion`, unicidad de IDs (fuentes, conceptos, preguntas y opciones), referencias válidas en `conceptIds`, `sourceIds` y `correctOptionId`, ausencia de `feedback`/`possibleMisconception` en la opción correcta y presencia obligatoria de ambos en cada distractor.
-- `validateReport`: delega en `validateEvaluationReport` para comprobar la versión de rúbrica `D11.5-v1`, cobertura exacta 1:1 de `questionChecks` y `feedbackChecks` (sin evaluar `correctOptionId`), biyección 1:1 entre criterios en `0` e `issues` y validez de `GLOBAL.targets`.
-- `planCorrection`: selecciona `FULL_REGENERATION` ante defectos estructurales o hallazgos `GLOBAL` no localizables; ante defectos localizables construye un plan `TARGETED` con objetivos validados y deduplicados, donde el reemplazo de una pregunta (`QUESTION`) absorbe los objetivos `FEEDBACK` de esa misma pregunta.
-- `applyCorrection`: exige correspondencia exacta con `authorizedTargets` (rechaza objetivos ajenos, faltantes, duplicados, solapados o parches sobre `correctOptionId`) y fusiona los cambios atómicamente sobre una copia del candidato.
+- `validateReport`: delega en `validateEvaluationReport` para comprobar la versión de rúbrica `D11.5-v2`, cobertura exacta 1:1 de `questionChecks` y `feedbackChecks` (sin evaluar `correctOptionId`), biyección 1:1 entre criterios en `0` e `issues` y validez de `GLOBAL.targets`.
+- `planCorrection` selecciona `FULL_REGENERATION` ante defectos estructurales o hallazgos `GLOBAL` no localizables. Para `TARGETED`, proyecta los hallazgos a `authorizedQuestionIds` y registra un solo ID por pregunta afectada.
+- `applyCorrection` exige exactamente un reemplazo completo por ID autorizado. Rechaza reemplazos faltantes, duplicados o ajenos y conserva el orden y las preguntas restantes.
 - `applyFallback`: produce reemplazos deduplicados con el texto de fallback determinista únicamente para los distractores reportados, rechazando referencias inválidas o dirigidas a la opción correcta.
 
 ### Flujo de preparación y estados de la sesión
 
 1. `POST /sessions` valida asignatura y tema mediante `CatalogService`, crea `StudySession` en estado `PREPARING` con un `operationId` y `version = 1`, persiste el registro en `InMemorySessionRepository`, devuelve HTTP `202` e inicia de forma asíncrona `SessionPreparationService.startPreparation()`.
-2. `SessionPreparationService` invoca `TutoringService.generateLearningPath()` → `LearningPathGraph.execute()`, ejecutando generación, validación estructural, evaluación con `D11.5-v1` y, si corresponde, la única ronda de corrección o fallback dentro de `PREPARING`.
+2. `SessionPreparationService` invoca `TutoringService.generateLearningPath()` → `LearningPathGraph.execute()`, ejecutando generación, validación estructural, evaluación con `D11.5-v2` y, si corresponde, la única ronda de corrección o fallback dentro de `PREPARING`.
 3. Al finalizar, `SessionPreparationService` recarga la sesión y verifica `operationId` y `version` esperada antes de actualizar atómicamente el repositorio (descartando resultados tardíos u obsoletos): si el grafo aprueba el recorrido, `approveLearningPath()` transita la sesión a `AWAITING_ANSWER`; si el grafo falla, `failPreparation()` transita la sesión a `ERROR`.
 4. `GET /sessions/:sessionId` devuelve la proyección pública generada por `SessionMapper` (sin exponer soluciones, justificaciones, feedback privado ni preguntas futuras) y no realiza llamadas al LLM.
 
 ### Manejo de fallos
 
-- **Rechazo de propuesta:** un candidato estructuralmente inválido no llega al Evaluador; si vuelve a fallar tras la ronda de corrección termina en `INVALID_CANDIDATE`. Un informe inválido, incompleto o inconsistente del Evaluador termina de inmediato en `INVALID_REPORT` sin corrección ni fallback. Un parche fuera de `authorizedTargets` termina en `INVALID_CORRECTION`.
+- **Rechazo de propuesta:** un candidato estructuralmente inválido queda fuera de la evaluación. Si vuelve a fallar tras la ronda de corrección, termina en `INVALID_CANDIDATE`. Un informe inválido, incompleto o inconsistente del Evaluador termina en `INVALID_REPORT`. Una lista que no coincide con `authorizedQuestionIds` termina en `INVALID_CORRECTION`. El evento interno `learning-path.correction-rejected` conserva el ID de ejecución, la etapa, el modo, la revisión y códigos o conteos disponibles. La respuesta HTTP conserva el error público vigente.
 - **Corrección permitida:** se admite como máximo **1 ronda interna de corrección** por ejecución dentro del presupuesto compartido (`LlmBudget`: hasta 4 llamadas ordinarias y 1 reintento técnico compartido). Todo candidato corregido vuelve a pasar por validación estructural y evaluación completa; un informe anterior nunca autoriza publicación ni fallback sobre un candidato modificado.
-- **Aplicación de fallback:** procede solo después de agotar la única ronda de corrección, cuando existe un informe vigente válido y completo con todos los criterios de pregunta y globales en `1` y persisten únicamente defectos aislados de `FEEDBACK`. Sustituye solo los distractores afectados y permite pasar la sesión a `AWAITING_ANSWER`.
+- **Aplicación de fallback:** exige un candidato estructuralmente válido y un informe vigente, completo y válido, con todos los criterios de pregunta y globales en `1`. Tras la evaluación inicial se admite únicamente cuando todos los defectos de `FEEDBACK` corresponden al mismo distractor. Sustituye solo ese texto y permite publicar sin consumir la ronda ni reevaluar. Con más distractores afectados o defectos de pregunta o globales se mantiene la ronda de corrección y reevaluación. Tras la reevaluación se conserva el fallback para los defectos residuales de feedback elegibles.
+- **Diagnóstico de evaluación:** `learning-path.evaluation-decision` registra la ejecución, revisión, ronda, etapa, decisión, código y motivo interno. Incluye conteos por ámbito y criterio del informe vigente validado y cantidades de distractores afectados y sustituidos cuando corresponda. El evento omite prompts, contenido académico, respuestas brutas y credenciales.
 - **Sesión en `ERROR`:** ante cualquier desenlace de error del grafo (`NOT_CONFIGURED`, `INVALID_INPUT`, `INVALID_CANDIDATE`, `INVALID_REPORT`, `INVALID_CORRECTION`, `PERSISTENT_DEFECTS`, `FALLBACK_REJECTED`, `BUDGET_EXHAUSTED`, `LLM_FAILURE`, `ORCHESTRATION_FAILURE`) o excepción no controlada, la sesión pasa a `ERROR` con código `LEARNING_PATH_GENERATION_FAILED` y nunca se expone como lista. Los fallos de configuración, credenciales, esquema inválido o falta de colaboradores quedan con `retryable: false`; el resto queda marcado con `retryable: true` (sujeto al límite de reintento manual).
+
+### Cambio de política respecto de D11.5
+
+`EvaluatorPrompt-v2` y `D11.5-v2` conservan los 17 criterios binarios y las 159 comprobaciones del lote de referencia. Un cero se reserva para defectos sustantivos. Las mejoras menores se registran en `suggestions`, las preguntas reflexivas sencillas son válidas en Fundamentos y las coincidencias de posición por sí solas no justifican un rechazo. El grafo sigue aplicando cada cero del informe válido y mantiene las guardas de fidelidad, respuesta única e integridad. La incorporación del fallback temprano para un único distractor adelanta la sustitución determinista que D11.5 reservaba para después de corregir.
 
 ## Verificación local y automatizada
 
