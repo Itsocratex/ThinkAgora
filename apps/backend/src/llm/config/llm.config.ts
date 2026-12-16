@@ -1,6 +1,8 @@
 import type { LlmAgent } from '../interfaces/llm-provider';
 import { LlmError } from '../llm-error';
 
+export const OPENROUTER_MODEL = 'anthropic/claude-sonnet-4.6:floor';
+
 export class LlmConfig {
   constructor(private readonly env: Readonly<Record<string, string | undefined>> = process.env) {}
 
@@ -8,7 +10,7 @@ export class LlmConfig {
     if (agent !== 'tutor' && agent !== 'evaluator') throw new LlmError('CONFIGURATION');
     const prefix = agent === 'tutor' ? 'LLM_TUTOR' : 'LLM_EVALUATOR';
     const model = this.env[`${prefix}_MODEL`]?.trim();
-    if (!model || !/^claude-[a-z0-9-]+$/.test(model)) throw new LlmError('CONFIGURATION');
+    if (!model || (model !== OPENROUTER_MODEL && !/^claude-[a-z0-9-]+$/.test(model))) throw new LlmError('CONFIGURATION');
 
     return {
       model,

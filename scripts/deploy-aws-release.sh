@@ -33,11 +33,17 @@ if ! aws ecs wait services-stable --cluster "$service" --services "$service"; th
   attempts=1
 fi
 
+check_frontend() {
+  printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$access_id" "$access_secret" |
+    curl --fail --silent --max-time 10 --proto '=https' "${headers[@]}" "${url%/api/integration}/version.json" |
+    jq -e --arg sha "$GITHUB_SHA" '.version == $sha' >/dev/null
+}
+
 for ((attempt=1; attempt<=attempts; attempt++)); do
   stage=desconocida
   if code=$(printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$access_id" "$access_secret" |
     curl --silent --max-time 10 --proto '=https' "${headers[@]}" "$url" -o "$scratch/result.json" -w '%{http_code}'); then
-    if [[ $stable == true && $code == 200 ]] &&
+    if [[ $stable == true && $code == 200 ]] && check_frontend &&
       jq -es --arg commit "$GITHUB_SHA" '
         select(length == 1) | .[0] |
         select(.status == "ok" and .release == $commit and .checks == ["s3","n8n","pgvector"]) |

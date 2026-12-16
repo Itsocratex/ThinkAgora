@@ -52,11 +52,15 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-export function createHttpServer(appContext: INestApplicationContext): Server {
+export function createHttpServer(
+  appContext: INestApplicationContext,
+  serveProbe?: (request: IncomingMessage, response: ServerResponse) => boolean,
+): Server {
   const catalogController = appContext.get(CatalogController);
   const sessionsController = appContext.get(SessionsController);
 
   return createServer((request, response) => {
+    if (serveProbe?.(request, response)) return;
     void handleRequest(request, response, catalogController, sessionsController);
   });
 }

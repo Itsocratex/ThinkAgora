@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { runAwsSmoke } from './aws-smoke.mjs';
 
-const page = await readFile(new URL('./public/index.html', import.meta.url));
-const version = process.env.APP_VERSION || 'local';
 let integration = { status: 'pending' };
 
 if (process.env.SMOKE_BUCKET) {
@@ -54,23 +50,15 @@ async function checkN8n(response) {
   }
 }
 
-createServer((request, response) => {
-  if (request.method !== 'GET') {
-    response.setHeader('Allow', 'GET');
-    return json(response, 405, { error: 'METHOD_NOT_ALLOWED' });
+export function serveProbe(request, response) {
+  if (request.method !== 'GET') return false;
+  if (request.url === '/integration' && process.env.SMOKE_BUCKET) {
+    json(response, integration.status === 'ok' ? 200 : 503, integration);
+    return true;
   }
-
-  switch (request.url?.split('?')[0]) {
-    case '/':
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return response.end(page);
-    case '/health':
-      return json(response, 200, { status: 'ok', component: 'backend', version });
-    case '/api/n8n-ping':
-      return checkN8n(response);
-    case '/api/integration':
-      return json(response, integration.status === 'ok' ? 200 : 503, integration);
-    default:
-      return json(response, 404, { error: 'NOT_FOUND' });
+  if (request.url === '/n8n-ping' && !process.env.SMOKE_BUCKET) {
+    void checkN8n(response);
+    return true;
   }
-}).listen(Number(process.env.PORT || 8080), '0.0.0.0');
+  return false;
+}

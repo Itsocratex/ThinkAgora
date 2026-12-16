@@ -353,17 +353,14 @@ test.describe('Sesión S3', () => {
       await captura(page, info, 'p1-conexion-restaurada');
     });
     await test.step('Paso 2: confirmado, o fallo comunicado y reintento', async () => {
-      await expect(posicion(page), 'No debe saltar de pregunta').toContainText('Pregunta 1 de');
+      // La pantalla de error reemplaza la pregunta. comprobarEnviada verifica la posición tras recuperar el envío.
       if (await enviada()) return comprobarEnviada(page, 'D', texto);
       await expect(page.getByRole('main').getByRole('alert'), 'El envío fallido debe comunicarse').toBeVisible();
       const reintentar = page.getByRole('button', { name: 'Reintentar' });
-      if (await reintentar.isVisible()) {
-        await reintentar.click();
-        await comprobarEnviada(page, 'D', texto);
-        await captura(page, info, 'p2-reintento');
-      } else {
-        revisar(info, 'El envío falló y no se ofrece reintento: «Pendiente de revisión».');
-      }
+      await expect(reintentar).toBeVisible();
+      await reintentar.click();
+      await comprobarEnviada(page, 'D', texto);
+      await captura(page, info, 'p2-reintento');
     });
   });
 });
