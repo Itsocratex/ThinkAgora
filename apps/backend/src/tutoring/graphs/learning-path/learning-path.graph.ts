@@ -52,6 +52,8 @@ function agentError(error: unknown, invalid: PreparationErrorCode): PreparationR
 
 @Injectable()
 export class LearningPathGraph {
+  private readonly experimentalTutorOnly = process.env.NODE_ENV !== 'production'
+    && process.env.THINKAGORA_EXPERIMENTAL_TUTOR_ONLY === 'true';
   private readonly graph;
 
   constructor(
@@ -120,6 +122,17 @@ export class LearningPathGraph {
       .addNode('validateCandidate', (state) => {
         if (!state.candidate) return { result: errorResult('INVALID_CANDIDATE') };
         const structure = validation.validateCandidate(structuredClone(state.input), structuredClone(state.candidate));
+        if (structure.valid && this.experimentalTutorOnly) {
+          return {
+            structure,
+            result: {
+              status: 'EXPERIMENTAL',
+              learningPath: state.candidate,
+              generation: state.budget.lastSuccessfulOutput,
+              metrics: state.budget.snapshot(),
+            } as const,
+          };
+        }
         if (structure.valid) return { structure };
         const correction = correctionPlan(state, state.candidate, { diagnostics: structure.diagnostics });
         return { structure, correction, result: correction ? null : errorResult('INVALID_CANDIDATE') };

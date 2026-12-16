@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { LlmError } from './llm-error';
 import type { LlmUsage } from './interfaces/llm-provider';
 
@@ -5,6 +6,8 @@ const MAX_CALLS = 4;
 const MAX_RETRIES = 1;
 
 export class LlmBudget {
+  readonly executionId = randomUUID();
+  lastSuccessfulOutput: { model: string; promptVersion: string } | null = null;
   private readonly startedAt = performance.now();
   private calls = 0;
   private retries = 0;

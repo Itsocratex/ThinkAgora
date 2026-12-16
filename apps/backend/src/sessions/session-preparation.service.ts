@@ -1,4 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
   LearningPathInput,
   PreparationResult,
@@ -7,6 +9,8 @@ import { TutoringService } from '../tutoring/tutoring.service';
 import { toApprovedLearningPath } from './domain/learning-path.types';
 import { SESSION_REPOSITORY } from './repositories/session.repository';
 import type { SessionRepository } from './repositories/session.repository';
+
+const generatedSessionsDirectory = join(__dirname, '..', '..', '.artifacts', 'generated-sessions');
 
 function isRetryableFailure(result: Extract<PreparationResult, { status: 'ERROR' }>): boolean {
   const { code, llmCode } = result.error;
@@ -19,6 +23,7 @@ function isRetryableFailure(result: Extract<PreparationResult, { status: 'ERROR'
 
 @Injectable()
 export class SessionPreparationService {
+  private readonly logger = new Logger(SessionPreparationService.name);
   private readonly inflight = new Map<string, Promise<void>>();
 
   constructor(
@@ -60,20 +65,45 @@ export class SessionPreparationService {
     }
 
     const current = this.repository.findById(sessionId);
-    if (!current || current.status !== 'PREPARING' || current.activeOperation?.id !== operationId) {
+    const operation = current?.activeOperation;
+    if (!current || current.status !== 'PREPARING' || operation?.id !== operationId) {
       return;
     }
 
     const expectedVersion = current.version;
-    const applied = result.status === 'APPROVED'
-      ? current.approveLearningPath(
+    const applied = result.status === 'ERROR'
+      ? current.failPreparation(operationId, isRetryableFailure(result))
+      : current.approveLearningPath(
         operationId,
-        toApprovedLearningPath(result.learningPath, result.fallbackTargets),
-      )
-      : current.failPreparation(operationId, isRetryableFailure(result));
+        toApprovedLearningPath(result.learningPath, result.status === 'APPROVED' ? result.fallbackTargets : []),
+      );
 
-    if (applied) {
-      this.repository.update(current, expectedVersion);
+    if (applied && this.repository.update(current, expectedVersion) && result.status === 'EXPERIMENTAL') {
+      this.logger.log({
+        event: 'learning-path.experimental-published',
+        sessionId,
+        operationId,
+        pedagogicalEvaluation: 'NOT_RUN',
+      });
+      try {
+        const artifact = {
+          sessionId,
+          preparationStartedAt: operation.startedAt,
+          publishedAt: new Date().toISOString(),
+          topic: input.topic,
+          learningObjective: input.learningObjective,
+          model: result.generation?.model ?? null,
+          promptVersion: result.generation?.promptVersion ?? null,
+          pedagogicalEvaluation: 'NOT_RUN',
+          metrics: result.metrics,
+          ...result.learningPath,
+        };
+        await mkdir(generatedSessionsDirectory, { recursive: true, mode: 0o700 });
+        await writeFile(join(generatedSessionsDirectory, `${sessionId}.json`),
+          `${JSON.stringify(artifact, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      } catch {
+        this.logger.warn({ event: 'learning-path.experimental-artifact-write-failed', sessionId });
+      }
     }
   }
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LlmErrorCode } from '../../../llm/llm-error';
+import type { LlmBudget } from '../../../llm/llm-budget';
 
 const text = z.string().min(1).refine(value => value.trim().length > 0);
 const ids = z.array(text).min(1);
@@ -187,4 +188,10 @@ export type PreparationErrorCode =
 
 export type PreparationResult =
   | { status: 'APPROVED'; learningPath: LearningPathCandidate; fallbackTargets: CorrectionTarget[] }
+  | {
+    status: 'EXPERIMENTAL';
+    learningPath: LearningPathCandidate;
+    generation: LlmBudget['lastSuccessfulOutput'];
+    metrics: ReturnType<LlmBudget['snapshot']>;
+  }
   | { status: 'ERROR'; error: { code: PreparationErrorCode; llmCode?: LlmErrorCode } };

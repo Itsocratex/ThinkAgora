@@ -3,6 +3,7 @@ import { LlmConfig } from './config/llm.config';
 import { LLM_PROVIDER } from './interfaces/llm-provider';
 import type { LlmAgent, LlmProvider, LlmProviderResponse, LlmRequest, LlmUsage } from './interfaces/llm-provider';
 import { LlmBudget } from './llm-budget';
+import { knownFinishReason, validationFailure } from './llm-diagnostics';
 import type { LlmAttemptDiagnostic, LlmDiagnosticFailure, LlmProviderDiagnostics } from './llm-diagnostics';
 import { LlmError, normalizeLlmError } from './llm-error';
 
@@ -49,6 +50,8 @@ export class LlmService {
     diagnostics?: LlmAttemptDiagnostic[],
   ): Promise<T> {
     const settle = budget.take(config.maxOutputTokens, retry);
+    const { calls, retries } = budget.snapshot();
+    const attempt = calls + retries;
     const startedAt = performance.now();
     const timeoutMs = Math.max(1, Math.min(config.timeoutMs, budget.remainingMs()));
     const controller = new AbortController();
@@ -57,7 +60,7 @@ export class LlmService {
     let usage: LlmUsage | undefined;
     let settled = false;
     let outcome: LlmAttemptDiagnostic['outcome'] = 'OK';
-    const providerDiagnostics: LlmProviderDiagnostics | undefined = diagnostics ? {} : undefined;
+    const providerDiagnostics: LlmProviderDiagnostics = {};
     let diagnosticFailure: LlmDiagnosticFailure | undefined;
 
     try {
@@ -71,6 +74,7 @@ export class LlmService {
       response = await Promise.race([
         this.provider.generateStructured(request, {
           ...config, timeoutMs, signal: controller.signal, diagnostics: providerDiagnostics,
+          inspectHttp: diagnostics !== undefined,
         }),
         deadline,
       ]);
@@ -91,19 +95,9 @@ export class LlmService {
         const output = request.normalizeOutput ? request.normalizeOutput(response.output) : response.output;
         const parsed = await Promise.race([request.schema.safeParseAsync(output), deadline]);
         if (parsed.success && performance.now() - startedAt < timeoutMs) return parsed.data;
-        if (diagnostics) {
-          diagnosticFailure = parsed.success
-            ? { stage: 'zod', reason: 'VALIDATION_TIMEOUT' }
-            : {
-              stage: 'zod',
-              reason: 'SCHEMA_MISMATCH',
-              issues: parsed.error.issues.map(issue => ({
-                path: issue.path.map(key => typeof key === 'symbol' ? String(key) : key),
-                code: issue.code,
-                message: issue.message,
-              })),
-            };
-        }
+        diagnosticFailure = parsed.success
+          ? { stage: 'zod', reason: 'VALIDATION_TIMEOUT' }
+          : validationFailure(request.schema, parsed.error);
       } catch (error) {
         // A validation error or expired deadline after the response is not a provider failure.
         diagnosticFailure = {
@@ -111,15 +105,15 @@ export class LlmService {
           reason: error instanceof LlmError && error.code === 'TIMEOUT' ? 'VALIDATION_TIMEOUT' : 'VALIDATION_EXCEPTION',
         };
       }
-      if (providerDiagnostics?.parsingFailure) {
+      if (providerDiagnostics.parsingFailure) {
         diagnosticFailure = { stage: 'parsing', reason: providerDiagnostics.parsingFailure };
       }
       throw new LlmError('INVALID_OUTPUT');
     } catch (error) {
       const failure = normalizeLlmError(error);
       outcome = failure.code;
-      if (diagnostics && !diagnosticFailure) {
-        const parsingFailure = providerDiagnostics?.parsingFailure;
+      if ((diagnostics || failure.code === 'INVALID_OUTPUT') && !diagnosticFailure) {
+        const parsingFailure = providerDiagnostics.parsingFailure;
         if (failure.code === 'BUDGET_EXHAUSTED') {
           diagnosticFailure = { stage: 'budget', reason: failure.code };
         } else if (parsingFailure) {
@@ -135,12 +129,16 @@ export class LlmService {
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (!settled) settle();
-      if (diagnostics && providerDiagnostics) {
+      const model = response?.model && /^claude-[a-z0-9-]+$/.test(response.model) ? response.model : config.model;
+      if (outcome === 'OK') budget.lastSuccessfulOutput = { model, promptVersion: request.promptVersion };
+      if (diagnostics) {
         diagnostics.push({
+          executionId: budget.executionId,
+          attempt,
           agent: request.agent,
           promptVersion: request.promptVersion,
           configuredModel: config.model,
-          model: response?.model ?? config.model,
+          model,
           maxOutputTokens: config.maxOutputTokens,
           timeoutMs,
           latencyMs: Math.round(performance.now() - startedAt),
@@ -159,22 +157,20 @@ export class LlmService {
       }
       this.logger.log({
         event: 'llm.attempt',
+        executionId: budget.executionId,
+        attempt,
         agent: request.agent,
         promptVersion: request.promptVersion,
-        model: response?.model && /^claude-[a-z0-9-]+$/.test(response.model) ? response.model : config.model,
-        finishReason: this.finishReason(response?.finishReason),
+        model,
+        finishReason: knownFinishReason(response?.finishReason),
         latencyMs: Math.round(performance.now() - startedAt),
         inputTokens: usage?.inputTokens,
         outputTokens: usage?.outputTokens,
         outcome,
         retry,
+        ...(outcome === 'INVALID_OUTPUT' && diagnosticFailure ? { failure: diagnosticFailure } : {}),
         execution: budget.snapshot(),
       });
     }
-  }
-
-  private finishReason(reason?: string): string | undefined {
-    const known = ['end_turn', 'max_tokens', 'stop_sequence', 'tool_use', 'pause_turn', 'refusal', 'model_context_window_exceeded'];
-    return reason && known.includes(reason) ? reason : undefined;
   }
 }

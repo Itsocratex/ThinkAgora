@@ -39,6 +39,7 @@ export interface LlmProvider {
       timeoutMs: number;
       signal: AbortSignal;
       diagnostics?: LlmProviderDiagnostics;
+      inspectHttp?: boolean;
     },
   ): Promise<LlmProviderResponse>;
 }

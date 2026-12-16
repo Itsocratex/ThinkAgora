@@ -1,9 +1,12 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
+const { readFile, rm } = require('node:fs/promises');
+const { join } = require('node:path');
 const { test } = require('node:test');
 const { Logger } = require('@nestjs/common');
 const { Test } = require('@nestjs/testing');
 const { AppModule } = require('../dist/app.module.js');
+const { CatalogService } = require('../dist/catalog/catalog.service.js');
 const { createHttpServer } = require('../dist/http/http-server.js');
 const { MockLlmProvider } = require('../dist/llm/adapters/mock-llm.provider.js');
 const { LlmConfig } = require('../dist/llm/config/llm.config.js');
@@ -12,6 +15,8 @@ const { SessionPreparationService } = require('../dist/sessions/session-preparat
 const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.repository.js');
 const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
+
+const generatedSessionFile = sessionId => join(__dirname, '..', '.artifacts', 'generated-sessions', `${sessionId}.json`);
 
 const mockEnv = {
   LLM_TUTOR_MODEL: 'claude-tutor-fixture',
@@ -92,10 +97,24 @@ function makePassingReport(candidate) {
   };
 }
 
-async function startTestServer(context, configureBuilder = builder => builder) {
-  context.mock.method(Logger.prototype, 'log', () => {});
+async function startTestServer(context, configureBuilder = builder => builder, options = {}) {
+  const experimentalSessions = [];
+  context.mock.method(Logger.prototype, 'log', entry => {
+    if (entry.event === 'learning-path.experimental-published') experimentalSessions.push(entry.sessionId);
+    options.onLog?.(entry);
+  });
   const builder = configureBuilder(Test.createTestingModule({ imports: [AppModule] }));
-  const moduleRef = await builder.compile();
+  const env = Object.entries(options.env ?? {}).map(([key, value]) => [key, value, process.env[key]]);
+  let moduleRef;
+  try {
+    for (const [key, value] of env) process.env[key] = value;
+    moduleRef = await builder.compile();
+  } finally {
+    for (const [key, , previous] of env) {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    }
+  }
   const server = createHttpServer(moduleRef);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -104,6 +123,7 @@ async function startTestServer(context, configureBuilder = builder => builder) {
   context.after(async () => {
     await new Promise(resolve => server.close(resolve));
     await moduleRef.close();
+    await Promise.all(experimentalSessions.map(sessionId => rm(generatedSessionFile(sessionId), { force: true })));
   });
 
   return {
@@ -475,18 +495,22 @@ test('HTTP POST /sessions/:sessionId/answers records exactly one answer and retu
   });
 });
 
-test('HTTP answers, advance and review complete the approved session without additional LLM calls', async (context) => {
+const tutorOnlyEnv = { NODE_ENV: 'development', THINKAGORA_EXPERIMENTAL_TUTOR_ONLY: 'true' };
+
+async function verifyCompleteInteraction(context, env, experimental) {
   const candidate = makeSixQuestionCandidate();
   const report = makePassingReport(candidate);
   const calls = [];
+  const logs = [];
   const provider = new MockLlmProvider(async ({ agent }) => {
     calls.push(agent);
+    if (experimental) assert.equal(agent, 'tutor');
     return { output: agent === 'tutor' ? candidate : report, usage: { inputTokens: 10, outputTokens: 10 } };
   });
   const { baseUrl, preparation, moduleRef } = await startTestServer(context, builder =>
     builder
       .overrideProvider(LLM_PROVIDER).useValue(provider)
-      .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)));
+      .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)), { env, onLog: entry => logs.push(entry) });
   const created = await fetch(`${baseUrl}/sessions`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
@@ -494,7 +518,32 @@ test('HTTP answers, advance and review complete the approved session without add
   assert.equal(created.status, 202);
   const { sessionId } = await created.json();
   await preparation.waitForPreparation(sessionId);
-  assert.deepEqual(calls, ['tutor', 'evaluator']);
+  const preparationCalls = experimental ? ['tutor'] : ['tutor', 'evaluator'];
+  assert.deepEqual(calls, preparationCalls);
+  const experimentalPublications = logs.filter(entry => entry.event === 'learning-path.experimental-published');
+  assert.equal(experimentalPublications.length, experimental ? 1 : 0);
+  const artifactPath = generatedSessionFile(sessionId);
+  let originalArtifact;
+  if (experimental) {
+    assert.equal(experimentalPublications[0].sessionId, sessionId);
+    assert.equal(experimentalPublications[0].pedagogicalEvaluation, 'NOT_RUN');
+    originalArtifact = await readFile(artifactPath, 'utf8');
+    const { preparationStartedAt, publishedAt, metrics, ...artifact } = JSON.parse(originalArtifact);
+    assert.deepEqual(artifact, {
+      sessionId,
+      topic: 'Variables',
+      learningObjective: new CatalogService().getPreparationContext('sub_01', 'topic_01').learningObjective,
+      model: 'claude-tutor-fixture',
+      promptVersion: 'TutorPrompt-v3',
+      pedagogicalEvaluation: 'NOT_RUN',
+      ...candidate,
+    });
+    assert.ok(Number.isFinite(Date.parse(preparationStartedAt)));
+    assert.ok(Date.parse(publishedAt) >= Date.parse(preparationStartedAt));
+    assert.deepEqual([metrics.calls, metrics.retries, metrics.inputTokens, metrics.outputTokens], [1, 0, 10, 10]);
+  } else {
+    await assert.rejects(readFile(artifactPath, 'utf8'), { code: 'ENOENT' });
+  }
 
   const repository = moduleRef.get(SESSION_REPOSITORY);
   const snapshot = () => repository.findById(sessionId).snapshot();
@@ -511,6 +560,10 @@ test('HTTP answers, advance and review complete the approved session without add
   }
 
   let session = await (await fetch(sessionUrl)).json();
+  assert.deepEqual(Object.keys(session).sort(), [
+    'answer', 'currentQuestion', 'error', 'feedback', 'phase', 'progress', 'scenario', 'sessionId',
+    'status', 'subjectId', 'topicId',
+  ]);
   let stored = snapshot();
   await expectError(await advance({ questionId: 'q_01' }), 409, 'INVALID_SESSION_STATE');
   await expectError(await advance({}), 400, 'INVALID_REQUEST');
@@ -585,7 +638,84 @@ test('HTTP answers, advance and review complete the approved session without add
   await expectError(await review('q_unknown'), 404, 'RESOURCE_NOT_FOUND');
   await expectError(await advance({ questionId: 'q_01' }), 409, 'INVALID_SESSION_STATE');
   assert.deepEqual(snapshot(), stored);
-  assert.deepEqual(calls, ['tutor', 'evaluator']);
+  assert.deepEqual(calls, preparationCalls);
+  if (experimental) assert.equal(await readFile(artifactPath, 'utf8'), originalArtifact);
+}
+
+test('HTTP answers, advance and review complete the approved session without additional LLM calls', context =>
+  verifyCompleteInteraction(context, { THINKAGORA_EXPERIMENTAL_TUTOR_ONLY: 'false' }, false));
+
+test('experimental HTTP session completes all six questions with no Evaluator or interaction calls', context =>
+  verifyCompleteInteraction(context, tutorOnlyEnv, true));
+
+test('production keeps the Evaluator active even with the experimental flag enabled', context =>
+  verifyCompleteInteraction(context, { ...tutorOnlyEnv, NODE_ENV: 'production' }, false));
+
+test('experimental preparation regenerates once and preserves structural guards and LLM limits', async (context) => {
+  const candidate = makeSixQuestionCandidate();
+  const invalidStructure = { ...candidate, questions: candidate.questions.slice(1) };
+  for (const scenario of [
+    { name: 'invalid schema then valid regeneration', outputs: [{}, candidate], calls: 2, status: 'AWAITING_ANSWER' },
+    { name: 'second structurally invalid candidate', outputs: [invalidStructure, invalidStructure], calls: 2, status: 'ERROR' },
+    { name: 'shared token budget blocks regeneration', outputs: [{}], maxTokens: '30', calls: 1, status: 'ERROR' },
+    { name: 'regeneration inherits the shared deadline', outputs: [{}], timeout: '250', calls: 2, status: 'ERROR' },
+  ]) {
+    await context.test(scenario.name, async (subtest) => {
+      const calls = [];
+      let regenerationSignal;
+      const provider = new MockLlmProvider(({ agent, promptVersion, messages }, options) => {
+        calls.push({ agent, promptVersion, messages });
+        if (scenario.timeout && calls.length === 2) {
+          assert.ok(options.timeoutMs <= Number(scenario.timeout));
+          regenerationSignal = options.signal;
+          return new Promise(() => {});
+        }
+        return { output: scenario.outputs[calls.length - 1], usage: { inputTokens: 10, outputTokens: 10 } };
+      });
+      const { baseUrl, preparation } = await startTestServer(subtest, builder => builder
+        .overrideProvider(LLM_PROVIDER).useValue(provider)
+        .overrideProvider(LlmConfig).useValue(new LlmConfig({
+          ...mockEnv,
+          LLM_EXECUTION_MAX_TOKENS: scenario.maxTokens ?? mockEnv.LLM_EXECUTION_MAX_TOKENS,
+          LLM_EXECUTION_TIMEOUT_MS: scenario.timeout ?? '1000',
+        })), { env: tutorOnlyEnv });
+      const response = await fetch(`${baseUrl}/sessions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+      });
+      assert.equal(response.status, 202);
+      const { sessionId } = await response.json();
+      await preparation.waitForPreparation(sessionId);
+      const session = await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json();
+      assert.equal(session.status, scenario.status);
+      assert.deepEqual(calls.map(call => call.agent), Array(scenario.calls).fill('tutor'));
+      assert.deepEqual(calls.map(call => call.promptVersion),
+        ['TutorPrompt-v3', 'TutorCorrectionPrompt-v3'].slice(0, scenario.calls));
+      if (scenario.status === 'AWAITING_ANSWER') {
+        const context = new CatalogService().getPreparationContext('sub_01', 'topic_01');
+        const source = context.academicContext.sources[0];
+        for (const { messages: [system, user] } of calls) {
+          assert.ok(user.content.includes(`<learning_objective>${context.learningObjective}</learning_objective>`));
+          assert.ok(user.content.includes(`<source_id>variables-001</source_id><document_content>${source.content}</document_content>`));
+          assert.match(user.content, /<phase>FUNDAMENTALS<\/phase>/);
+          assert.match(user.content, /<narrative_theme>Fútbol<\/narrative_theme>/);
+          assert.match(user.content, /<question_count>6<\/question_count>/);
+          assert.match(user.content, /<options_per_question>4<\/options_per_question>/);
+          assert.match(system.content, /razonar sobre decisiones conceptuales/);
+          assert.match(system.content, /Evita preguntas centradas en calcular/);
+          assert.match(system.content, /un rol, una necesidad concreta y una situación significativa/);
+          assert.match(system.content, /confusión conceptual razonable/);
+        }
+        assert.match(calls[1].messages[1].content, /<modo>FULL_REGENERATION<\/modo>/);
+      }
+      if (scenario.timeout) assert.equal(regenerationSignal.aborted, true);
+      if (scenario.status === 'ERROR') {
+        assert.equal(session.currentQuestion, null);
+        assert.equal(session.scenario, null);
+        assert.equal(session.error.code, 'LEARNING_PATH_GENERATION_FAILED');
+      }
+    });
+  }
 });
 
 test('Wired TutoringModule supports targeted correction, enforces 1-round limit, applies isolated feedback fallback and rejects unrecoverable or invalid reports', async (context) => {

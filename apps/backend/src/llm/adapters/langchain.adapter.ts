@@ -4,6 +4,7 @@ import { isAIMessage } from '@langchain/core/messages';
 import { AsyncLocalStorageProviderSingleton } from '@langchain/core/singletons';
 import { z } from 'zod';
 import { LlmConfig } from '../config/llm.config';
+import { knownFinishReason } from '../llm-diagnostics';
 import type { LlmProvider, LlmProviderResponse, LlmRequest } from '../interfaces/llm-provider';
 import { LlmError, normalizeLlmError } from '../llm-error';
 
@@ -20,7 +21,7 @@ export class LangChainAdapter implements LlmProvider {
     request: LlmRequest<T>,
     options: Parameters<LlmProvider['generateStructured']>[1],
   ): Promise<LlmProviderResponse> {
-    const { diagnostics } = options;
+    const { diagnostics, inspectHttp } = options;
     const mechanism = LangChainAdapter.structuredOutput;
     if (diagnostics) diagnostics.structuredOutput = mechanism;
 
@@ -34,6 +35,7 @@ export class LangChainAdapter implements LlmProvider {
     if (schema.type !== 'object') throw new LlmError('INVALID_SCHEMA');
     this.ensureTracingDisabled();
     const apiKey = this.config.anthropicKey();
+    let validHttpJson: boolean | undefined;
 
     try {
       const model = new ChatAnthropic({
@@ -45,18 +47,17 @@ export class LangChainAdapter implements LlmProvider {
           maxRetries: 0,
           timeout: options.timeoutMs,
           baseURL: 'https://api.anthropic.com',
-          fetch: diagnostics ? async (input, init) => {
+          fetch: diagnostics && inspectHttp ? async (input, init) => {
             const response = await globalThis.fetch(input, init);
-            const http = { status: response.status, requestId: response.headers.get('request-id') };
-            diagnostics.http = http;
-            try {
-              const bodyText = await response.clone().text();
-              diagnostics.http = {
-                ...http,
-                bodyText: apiKey.length ? bodyText.replaceAll(apiKey, '[REDACTED]') : bodyText,
-              };
-            } catch {
-              // The body may be unavailable if the same request has reached its deadline.
+            const requestId = response.headers.get('request-id');
+            diagnostics.http = { status: response.status, requestId: /^req_[a-zA-Z0-9_-]{1,120}$/.test(requestId ?? '') ? requestId : null };
+            if (response.ok) {
+              try {
+                await response.clone().json();
+                validHttpJson = true;
+              } catch (error) {
+                if (error instanceof SyntaxError) validHttpJson = false;
+              }
             }
             return response;
           } : undefined,
@@ -71,20 +72,18 @@ export class LangChainAdapter implements LlmProvider {
           .invoke(requestMessages, { signal: options.signal, callbacks: [] }),
       );
       const usage = isAIMessage(raw) ? raw.usage_metadata : undefined;
-      const metadata = raw.response_metadata as {
-        model?: unknown; stop_reason?: string; stop_sequence?: unknown; stop_details?: unknown; finish_reason?: unknown;
-      };
+      const metadata = raw.response_metadata as { model?: unknown; stop_reason?: string };
       if (diagnostics) {
         diagnostics.completion = {
-          messageId: raw.id,
-          stopReason: metadata.stop_reason,
-          stopSequence: metadata.stop_sequence,
-          stopDetails: metadata.stop_details,
-          normalizedFinishReason: metadata.finish_reason,
+          messageId: raw.id && /^msg_[a-zA-Z0-9_-]{1,120}$/.test(raw.id) ? raw.id : undefined,
+          stopReason: knownFinishReason(metadata.stop_reason),
         };
         if (parsed == null) {
           const toolCall = isAIMessage(raw) ? raw.tool_calls?.[0] : undefined;
           diagnostics.parsingFailure = toolCall ? 'PARSED_OUTPUT_MISSING' : 'NO_TOOL_CALL';
+          if (isAIMessage(raw) && raw.invalid_tool_calls?.length) {
+            diagnostics.parsingFailure = 'INVALID_TOOL_ARGUMENTS';
+          }
           if (typeof toolCall?.args === 'string') {
             try {
               JSON.parse(toolCall.args);
@@ -104,15 +103,8 @@ export class LangChainAdapter implements LlmProvider {
       };
     } catch (error) {
       const failure = normalizeLlmError(error);
-      const http = diagnostics?.http;
-      if (diagnostics && http?.bodyText !== undefined && http.status >= 200 && http.status < 300
-        && failure.code !== 'TIMEOUT') {
-        try {
-          JSON.parse(http.bodyText);
-          diagnostics.parsingFailure = 'RESPONSE_DECODE_ERROR';
-        } catch {
-          diagnostics.parsingFailure = 'INVALID_HTTP_JSON';
-        }
+      if (diagnostics && validHttpJson !== undefined && failure.code !== 'TIMEOUT') {
+        diagnostics.parsingFailure = validHttpJson ? 'RESPONSE_DECODE_ERROR' : 'INVALID_HTTP_JSON';
       }
       throw failure;
     }

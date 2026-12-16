@@ -51,16 +51,19 @@ test('CatalogService lists four topics for Programación and only Variables has 
   assert.ok(context);
   assert.equal(context.sources.length, 1);
   assert.equal(context.sources[0].sourceId, 'variables-001');
-  assert.match(context.sources[0].content, /Variables y manejo de datos en programación/);
+  assert.match(context.sources[0].content, /^# Fundamentos de las variables en programación/);
+  assert.match(context.sources[0].content, /## 6\. Estado del programa e independencia de los datos/);
 
   // Returned context must be isolated from internal catalog state.
   context.sources[0].content = 'mutated';
   assert.match(
     catalog.getAcademicContext('sub_01', 'topic_01').sources[0].content,
-    /Variables y manejo de datos en programación/,
+    /^# Fundamentos de las variables en programación/,
   );
 
   const prep = catalog.getPreparationContext('sub_01', 'topic_01');
+  assert.equal(prep.learningObjective,
+    'Comprender el propósito de las variables y distinguir cómo representan, almacenan y actualizan información, considerando el identificador, el valor, el tipo de dato, la asignación y el estado del programa mediante situaciones de razonamiento conceptual.');
   assert.equal(prep.questionCount, 6);
   assert.equal(prep.optionsPerQuestion, 4);
   assert.equal(prep.narrativeTheme, 'Fútbol');

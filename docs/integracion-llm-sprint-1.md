@@ -15,7 +15,7 @@ Carga en el entorno del proceso las variables de [`.env.example`](../apps/backen
 | `LLM_TUTOR_MAX_OUTPUT_TOKENS`, `LLM_EVALUATOR_MAX_OUTPUT_TOKENS` | Máximo de salida por llamada, configurable por agente. |
 | `LLM_TUTOR_TIMEOUT_MS`, `LLM_EVALUATOR_TIMEOUT_MS` | Timeout por llamada. El punto de partida técnico es 30 000 ms. |
 | `LLM_EXECUTION_MAX_TOKENS` | Presupuesto de entrada y salida para la ejecución. Su valor es obligatorio al crear un presupuesto. |
-| `LLM_EXECUTION_TIMEOUT_MS` | Tiempo global en milisegundos, con un máximo provisional de 90 000 ms. |
+| `LLM_EXECUTION_TIMEOUT_MS` | Tiempo global en milisegundos. El valor predeterminado es 90 000 y el máximo configurable es 240 000. |
 
 El equipo debe confirmar los identificadores de modelo, los límites de tokens y los créditos antes de consumir el proveedor. Nest puede iniciar sin estas variables. El servicio comprueba la configuración cuando se usa y el proveedor simulado permite verificarlo sin credenciales.
 
@@ -25,7 +25,48 @@ Una ejecución admite hasta cuatro llamadas ordinarias y un reintento técnico c
 
 Las llamadas simultáneas reservan el máximo de salida de cada solicitud. Al recibir la respuesta se contabilizan los tokens reales reportados de entrada y salida. Si el proveedor no reporta consumo, se carga la reserva de salida y se contabiliza el intento sin métricas. El consumo real de entrada solo está disponible después de la respuesta. Si una llamada sobrepasa el límite, el servicio rechaza el resultado y bloquea las llamadas posteriores. El presupuesto local no equivale a una cuota de facturación.
 
+El evento interno `llm.attempt` incluye `executionId` y `attempt` para correlacionar las llamadas de una preparación. Cuando el resultado es `INVALID_OUTPUT`, `failure` distingue parsing, finalización, validación Zod y comprobaciones cruzadas del informe. Los problemas de validación incluyen únicamente caminos de esquema sanitizados y códigos. Un informe válido con observaciones bloqueantes pasa al flujo de decisión pedagógica. La API mantiene su error público de preparación.
+
+Para la próxima prueba local de Variables, usar en `apps/backend/.env` los siguientes límites provisionales. El archivo permanece excluido de Git.
+
+```dotenv
+LLM_TUTOR_TIMEOUT_MS=120000
+LLM_EVALUATOR_TIMEOUT_MS=60000
+LLM_EXECUTION_TIMEOUT_MS=240000
+LLM_TUTOR_MAX_OUTPUT_TOKENS=8192
+LLM_EVALUATOR_MAX_OUTPUT_TOKENS=8192
+LLM_EXECUTION_MAX_TOKENS=60000
+```
+
+La ejecución `live-seq-variables-01` midió 91,065 s de Tutor y 31,092 s de Evaluador original, con 25.176 tokens acumulados. Los 240 s dejan margen para probar la preparación y una posible corrección. El comportamiento con Claude real, incluida la latencia de la corrección y su reevaluación, queda por verificar.
+
+Después de autorizar el uso de créditos y configurar las credenciales y modelos locales, iniciar el Backend normal desde `apps/backend` con `npm run build` y `node --env-file=.env dist/main.js`. La opción explícita de Node carga el archivo local. Crear una sesión de Variables con `POST /sessions` y consultar `GET /sessions/{sessionId}` hasta `AWAITING_ANSWER` o `ERROR`.
+
 Los registros contienen agente, versión del prompt, modelo, latencias, tokens disponibles, motivo normalizado de finalización y resultado. Se omiten los mensajes, salidas, credenciales y errores crudos. El adaptador rechaza la configuración de trazas de LangChain y LangSmith y ejecuta la llamada sin los callbacks del consumidor. La estimación monetaria queda pendiente hasta confirmar el modelo y sus tarifas.
+
+## Contingencia experimental para Frontend
+
+En `feat/integracion-fronted-backend`, `THINKAGORA_EXPERIMENTAL_TUTOR_ONLY=true` habilita la publicación técnica de candidatos del Tutor en pruebas internas. El grafo exige el esquema y todas las invariantes del recorrido. Puede regenerar una vez con el presupuesto existente. Si la validación vuelve a fallar, la sesión termina en `ERROR`. El resultado interno `EXPERIMENTAL` y el evento `learning-path.experimental-published` identifican la publicación sin evaluación pedagógica automática. El contrato HTTP conserva `AWAITING_ANSWER`, `FEEDBACK_READY` y `COMPLETED`.
+
+Para usar el flujo ordinario, elimina la variable o asígnale `false` y reinicia el Backend. Con `NODE_ENV=production` el Evaluador sigue activo aunque se haya configurado el flag experimental.
+
+Tras autorizar una sesión real, configura en el `.env` local del Backend los límites provisionales de la sección anterior y las siguientes variables. Conserva el modelo y la credencial en la configuración local.
+
+```dotenv
+NODE_ENV=development
+THINKAGORA_EXPERIMENTAL_TUTOR_ONLY=true
+PORT=8080
+CORS_ORIGIN=http://localhost:3000
+```
+
+Desde `apps/backend`, ejecuta `npm run build` y `node --env-file=.env dist/main.js`. Para conectar Frontend, define en su `.env.local`:
+
+```dotenv
+NEXT_PUBLIC_USE_MOCKS=false
+NEXT_PUBLIC_API_URL=http://localhost:8080
+```
+
+Desde `apps/frontend`, ejecuta `npm run dev` y abre `http://localhost:3000`. Testing y Discovery revisan la calidad pedagógica de los recorridos experimentales. La pantalla de cierre sigue a cargo de Frontend.
 
 ## Verificación local
 
