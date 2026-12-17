@@ -6,14 +6,18 @@ const { MockLlmProvider } = require('../dist/llm/adapters/mock-llm.provider');
 const { LlmConfig } = require('../dist/llm/config/llm.config');
 const { LLM_PROVIDER } = require('../dist/llm/interfaces/llm-provider');
 const { mockEnv, makeSixQuestionCandidate, makePassingReport } = require('./session-fixture.cjs');
+const { evaluatorWire, requestedScope } = require('../test-support/evaluation-wire.cjs');
+const { tutorWire } = require('../test-support/tutor-wire.cjs');
 
 async function start() {
   const candidate = makeSixQuestionCandidate();
-  const provider = new MockLlmProvider(async ({ agent }) => {
+  const provider = new MockLlmProvider(async request => {
     // Dejar visible PREPARING durante el ensayo de CP02 con el proveedor local.
-    if (process.env.MODO_CI === 'qa' && agent === 'tutor') await new Promise(resolve => setTimeout(resolve, 2000));
+    if (process.env.MODO_CI === 'qa' && request.agent === 'tutor') await new Promise(resolve => setTimeout(resolve, 2000));
     return {
-      output: agent === 'tutor' ? candidate : makePassingReport(candidate),
+      output: request.agent === 'tutor'
+        ? tutorWire(candidate, true)
+        : evaluatorWire(makePassingReport(candidate), requestedScope(request)),
       usage: { inputTokens: 10, outputTokens: 10 },
     };
   });
