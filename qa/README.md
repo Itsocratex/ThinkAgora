@@ -86,8 +86,6 @@ node juez/comparar.mjs <corrida> --live
   carpeta de la corrida a `evidencias/`. No abre sesiones nuevas.
 - Un par no es comparable, y no se envía, si falta una captura o si difieren el tema, el despliegue, la fuente, el
   escenario, el origen, la fase o la posición, o si es la misma sesión.
-- Además del juez, `comparar.mjs` revisa por código, sin costo, si **una sola alternativa repite palabras de la
-  pregunta** y lo anota como «Aviso de redacción». El modelo no detectó ese patrón al calibrarlo (16/12).
 - El dictamen no es el resultado: QA coteja las citas con las pantallas antes de registrarlo.
 
 ## Plan y casos

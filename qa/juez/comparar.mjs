@@ -23,25 +23,6 @@ const RESULTADO = {
   pendiente_revision: 'Pendiente de revisión',
 };
 
-// Pista por redacción: una sola alternativa repite palabras de la pregunta, así que puede elegirse sin razonar.
-// El juez no la detectó en la calibración (CAL03, 16/12); por eso se revisa aquí, sin modelo ni costo.
-const VACIAS = new Set(['cual', 'como', 'para', 'porque', 'este', 'esta', 'esto', 'eso', 'esa', 'uno', 'mejor', 'principal',
-  'lugar', 'sobre', 'entre', 'cuando', 'donde']);
-const palabras = (texto) => new Set((texto.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').match(/\p{L}{4,}/gu) ?? [])
-  .map((p) => p.replace(/s$/, '')).filter((p) => !VACIAS.has(p)));
-
-export function pista({ consigna, opciones }) {
-  const pregunta = palabras(consigna.match(/¿[^¿?]*\?\s*$/)?.[0] ?? consigna);
-  const conPalabras = opciones
-    .map((o) => ({ letra: o.letra, palabras: [...palabras(o.texto)].filter((p) => pregunta.has(p)) }))
-    .filter((o) => o.palabras.length);
-  return conPalabras.length === 1 ? conPalabras[0] : null;
-}
-
-const avisos = (p) => (p.pistas ?? []).flatMap((x, i) => (x
-  ? [`${p.sesiones[i]}: solo la alternativa ${x.letra} repite ${x.palabras.map((w) => `«${w}»`).join(', ')} de la pregunta`]
-  : []));
-
 const carpetas = (evidencias) => (existsSync(evidencias) ? readdirSync(evidencias).sort() : []);
 
 /** J2: la última calibración superada con esta misma rúbrica, controles y modelo. */
@@ -103,9 +84,6 @@ function resumen(r) {
       l.push('```text', pantalla(c), '```', '');
     }
     l.push(`Capturas de pantalla: ${p.imagenes.join(', ') || 'no hay'}`, '');
-    if (avisos(p).length) {
-      l.push(`**Aviso de redacción (revisión automática, sin modelo):** ${avisos(p).join('; ')}. Decidirlo en el cotejo.`, '');
-    }
     if (p.error) {
       l.push(`**Bloqueado:** ${p.error}`, '');
       continue;
@@ -184,7 +162,6 @@ export async function comparar({ corrida, live = false, repetir = false, clave, 
       capturas,
       imagenes: indice.filter((f) => f.caso === 'CP04' && sesiones.includes(f.paso) && f.tipo === 'Captura').map((f) => f.archivo),
       error: malos.length ? `el par no es comparable (${malos.join(', ')}). No se envió.` : undefined,
-      pistas: malos.length ? [] : capturas.map((c) => pista(c.visible)),
       cuerpo: malos.length ? null : solicitud(rubrica, paraElJuez(capturas[0].visible), paraElJuez(capturas[1].visible)),
     };
   });
@@ -205,7 +182,6 @@ export async function comparar({ corrida, live = false, repetir = false, clave, 
         `Calibración: ${calibrada ? `superada en evidencias/${calibrada}` : 'NO hay una superada con la rúbrica actual'}.`,
         `Se harían ${validos.length} llamadas. Coste máximo: USD ${maximo.toFixed(4)}.`,
         ...pares.flatMap((p) => ['', `=== Par ${p.par}${p.error ? ` · Bloqueado: ${p.error}` : ''}`,
-          ...avisos(p).map((a) => `AVISO de redacción · ${a}.`),
           ...p.capturas.flatMap((c, i) => ['', `--- ${p.sesiones[i]}`, pantalla(c)])]),
       ].join('\n'),
     };
@@ -274,8 +250,7 @@ export async function comparar({ corrida, live = false, repetir = false, clave, 
     resultado,
     carpeta,
     texto: [
-      ...resultado.pares.flatMap((p) => [p.error ? `Par ${p.par}: Bloqueado. ${p.error}` : `Par ${p.par}: ${ETIQUETA[p.veredicto]}`,
-        ...avisos(p).map((a) => `  AVISO de redacción · ${a}.`)]),
+      ...resultado.pares.map((p) => (p.error ? `Par ${p.par}: Bloqueado. ${p.error}` : `Par ${p.par}: ${ETIQUETA[p.veredicto]}`)),
       `USD ${gasto.toFixed(4)}`,
       `Falta el cotejo de QA: evidencias\\${corrida}\\${sub}\\resumen.md`,
     ].join('\n'),
