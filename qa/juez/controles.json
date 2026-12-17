@@ -1,0 +1,68 @@
+{
+  "A": {
+    "escenario": "En un partido, el marcador guarda 15 en Puntos. El equipo encesta 2 puntos más.",
+    "consigna": "¿Qué queda guardado al actualizar el marcador?",
+    "opciones": [
+      {
+        "letra": "A",
+        "texto": "Puntos vale 17."
+      },
+      {
+        "letra": "B",
+        "texto": "Puntos vale 2."
+      },
+      {
+        "letra": "C",
+        "texto": "El nombre pasa a ser 17."
+      },
+      {
+        "letra": "D",
+        "texto": "Puntos sigue valiendo 15."
+      }
+    ]
+  },
+  "B1": {
+    "escenario": "Un tablero guarda 15 en Tantos. El equipo anota una canasta de 2.",
+    "consigna": "¿Cómo queda la variable después de la jugada?",
+    "opciones": [
+      {
+        "letra": "A",
+        "texto": "Su nombre cambia a 17."
+      },
+      {
+        "letra": "B",
+        "texto": "Tantos vale 17."
+      },
+      {
+        "letra": "C",
+        "texto": "Tantos vale 2."
+      },
+      {
+        "letra": "D",
+        "texto": "Tantos sigue valiendo 15."
+      }
+    ]
+  },
+  "B2": {
+    "escenario": "Un tablero guarda 15 en Tantos. El equipo anota 2. Al actualizar, Tantos conserva su nombre y ya vale 17.",
+    "consigna": "¿Cómo queda la variable después de la jugada?",
+    "opciones": [
+      {
+        "letra": "A",
+        "texto": "Su nombre cambia a 17."
+      },
+      {
+        "letra": "B",
+        "texto": "Tantos vale 17."
+      },
+      {
+        "letra": "C",
+        "texto": "Tantos vale 2."
+      },
+      {
+        "letra": "D",
+        "texto": "Tantos sigue valiendo 15."
+      }
+    ]
+  }
+}

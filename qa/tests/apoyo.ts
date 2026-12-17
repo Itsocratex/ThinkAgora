@@ -90,9 +90,9 @@ const respuestas = (page: Page) => page.getByRole('region', { name: 'Elige tu re
 export const opciones = (page: Page) => respuestas(page).getByRole('button', { name: /^[A-D]\s/ });
 export const opcion = (page: Page, letra: string) => respuestas(page).getByRole('button', { name: new RegExp(`^${letra} `) });
 export const marcada = (page: Page) => opciones(page).and(page.getByRole('button', { pressed: true }));
-export const responder = (page: Page) => page.getByRole('button', { name: 'Responder' });
-export const anterior = (page: Page) => page.getByRole('button', { name: 'Anterior' });
-export const siguiente = (page: Page) => page.getByRole('button', { name: 'Siguiente' });
+export const responder = (page: Page) => page.getByRole('button', { name: 'Responder', exact: true });
+export const anterior = (page: Page) => page.getByRole('button', { name: 'Anterior', exact: true });
+export const siguiente = (page: Page) => page.getByRole('button', { name: 'Siguiente', exact: true });
 export const textoDe = async (page: Page, letra: string) =>
   (await opcion(page, letra).innerText()).trim().slice(1).trim().split('\n')[0];
 export const idSesion = (page: Page) => page.url().split('/sesion/')[1];
