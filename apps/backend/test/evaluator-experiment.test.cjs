@@ -69,6 +69,77 @@ test('CLI runs in simulated mode by default (0 live HTTP calls) even if ANTHROPI
   }
 });
 
+test('single-case calibration reuses the published candidate and exercises fallback, local correction and approval', async context => {
+  const dir = makeTempDir(context);
+  const reference = require('../experiments/fixtures/evaluator-calibration-length.json');
+  const { CatalogService } = require('../dist/catalog/catalog.service.js');
+  const { subject, topic, academicContext, ...config } = new CatalogService().getPreparationContext('sub_01', 'topic_01');
+  const input = { ...config, subject: subject.name, topic: topic.name, phase: 'FUNDAMENTALS' };
+  const original = runner.buildDefaultSimulatedCandidate({ ...input, academicContext });
+  original.narrativeContext = input.predefinedNarrative;
+  original.questions.forEach((question, index) => {
+    question.id = `q${index + 1}`;
+    const correct = question.options.find(option => option.id === question.correctOptionId);
+    const optionA = question.options.find(option => option.id === 'A');
+    [correct.id, optionA.id] = [optionA.id, correct.id];
+    question.correctOptionId = 'A';
+  });
+  const baselinePath = path.join(dir, 'baseline');
+  fs.mkdirSync(baselinePath);
+  const baseline = {
+    executionId: reference.baselineExecutionId, status: 'APPROVED',
+    published: { candidate: original, sha256: runner.sha256(JSON.stringify(original, null, 2)) },
+  };
+  fs.writeFileSync(path.join(baselinePath, 'summary.json'), JSON.stringify(baseline));
+  fs.writeFileSync(path.join(baselinePath, 'input.json'), JSON.stringify({
+    ...input, sources: academicContext.sources.map(({ sourceId, content }) => ({ sourceId, sha256: runner.sha256(content) })),
+  }));
+  const unexpectedFetch = context.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network call'); });
+  for (const scenario of reference.cases) {
+    const run = await runner.runExperimentCli([
+      `--calibration=${scenario.id}`, `--baseline=${baselinePath}`, `--artifacts-dir=${dir}`,
+    ], { silent: true });
+    assert.equal(run.exitCode, runner.EXIT.COMPLETED, scenario.id);
+    const { loaded } = readArtifacts(run.results[0].runDir);
+    const summary = loaded['summary.json'];
+    assert.equal(summary.matched, true);
+    assert.equal(summary.action, scenario.expected.action);
+    assert.equal(summary.falseApproval, null);
+    assert.equal(summary.versions.evaluatorOutput, 'EvaluationReport-v3');
+    const { variant, revisionHashes, original: recorded } = loaded['tutor-output.json'];
+    assert.deepEqual(recorded, original);
+    assert.deepEqual(variant.questions.filter((question, index) => JSON.stringify(question) !== JSON.stringify(original.questions[index]))
+      .map(({ id }) => id), [scenario.questionId]);
+    const inputs = loaded['evaluator-input.json'];
+    const metrics = loaded['execution-trace.json'].metrics;
+    assert.equal(metrics.calls, scenario.expected.action === 'LOCAL' ? 3 : 1);
+    assert.equal(inputs.scopes[0].mode, 'FULL');
+    if (scenario.id === 'CAL-01') {
+      const { reports } = loaded['evaluator-output.json'];
+      const [first] = reports;
+      assert.equal(first.valid, true);
+      assert.equal(first.content.formatVersion, 'EvaluationReport-v2');
+      assert.deepEqual(first.content.issues.map(({ scope, questionId, optionId, criterion }) =>
+        [scope, questionId, optionId, criterion]), [
+        ['FEEDBACK', 'q1', 'B', 'indirectness'], ['FEEDBACK', 'q1', 'B', 'diagnosticPrudence'],
+      ]);
+      assert.equal(first.content.questionChecks.find(item => item.questionId === 'q1').verdict, 1);
+      assert.equal(first.content.feedbackChecks.find(item => item.questionId === 'q1' && item.optionId === 'B').verdict, 0);
+      assert.deepEqual(loaded['backend-validation.json'].result.fallbackTargets,
+        [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }]);
+    }
+    if (scenario.expected.action === 'LOCAL') {
+      assert.deepEqual(inputs.scopes[1], { mode: 'LOCAL', candidateRevision: 2, questionIds: [scenario.questionId] });
+      const [before, after] = revisionHashes.map(({ questions }) =>
+        questions.filter(({ questionId }) => questionId !== scenario.questionId));
+      assert.deepEqual(after, before);
+    }
+    assert.equal(summary.length.variant.questions.length, 6);
+  }
+  assert.equal(unexpectedFetch.mock.callCount(), 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(baselinePath, 'summary.json'), 'utf8')), baseline);
+});
+
 test('Rejects any attempt to run real provider without explicit --live flag and blocks --live/--simulated conflict', async (context) => {
   const dir = makeTempDir(context);
 
@@ -148,9 +219,7 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
       evaluatorCallCount++;
       if (evaluatorCallCount === 2) {
         const report = structuredClone(base.output);
-        const targetCheck = report.feedbackChecks[0];
-        targetCheck.criteria.indirectness = 0;
-        targetCheck.criteria.usefulness = 0; // intentional collateral shift in mock to test diff tracking
+        const targetCheck = report.evaluatedDistractors[0];
         report.issues.push(
           {
             scope: 'FEEDBACK',
@@ -235,20 +304,19 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
 
   // 4. Separate models, prompt versions, rubric version, and no raw diagnostics without --diagnostics.
   assert.equal(tutorArt.promptVersion, TUTOR_PROMPT_VERSION);
-  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v1');
-  assert.equal(evalOutArt.rubricVersion, 'D11.5-v1');
+  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v5');
+  assert.equal(evalOutArt.rubricVersion, 'D11.5-v2');
   assert.notEqual(summary.models.tutor.effective, summary.models.evaluator.effective);
   assert.equal('rawProviderDiagnostics' in traceArt, false);
   assert.equal(traceArt.attempts.length, 3);
 });
 
-test('A pedagogically negative report (valid D11.5-v1 zeros + issues) finishes COMPLETED, never ERROR or FAILED', async (context) => {
+test('A pedagogically negative report (valid D11.5-v2 zeros + issues) finishes COMPLETED, never ERROR or FAILED', async (context) => {
   const dir = makeTempDir(context);
   const mockResponder = async ({ request, defaultResponder }) => {
     const base = await defaultResponder(request);
     if (request.agent === 'evaluator') {
       const report = structuredClone(base.output);
-      report.globalChecks.coverage = 0;
       report.issues.push({
         scope: 'GLOBAL',
         criterion: 'coverage',
@@ -432,9 +500,11 @@ test('--diagnostics captures attempt diagnostics and sanitizes secrets across al
       mockResponder: async ({ request, defaultResponder }) => {
         const base = await defaultResponder(request);
         if (request.agent === 'evaluator') {
-          base.output.suggestions = [
-            `Nota con clave ${anthropicLike}, header x-api-key: ${envSecret} y ${bearerLike}`,
-          ];
+          base.output.issues = [{
+            scope: 'GLOBAL', criterion: 'coherence',
+            reason: `Nota con clave ${anthropicLike}, header x-api-key: ${envSecret} y ${bearerLike}`,
+            correctionInstruction: 'Revisar consistencia.',
+          }];
         }
         return base;
       },
@@ -454,7 +524,7 @@ test('--diagnostics captures attempt diagnostics and sanitizes secrets across al
     assert.equal(text.includes(anthropicLike), false, `sk-ant secret leaked in ${file}`);
     assert.equal(text.includes('secretPayload'), false, `Bearer token leaked in ${file}`);
   }
-  assert.match(loaded['evaluator-output.json'].originalReport.report.suggestions[0], /\[REDACTED\]/);
+  assert.match(loaded['evaluator-output.json'].originalReport.report.issues[0].reason, /\[REDACTED\]/);
 });
 
 test('Controlled defect injection is strictly reproducible and batch limits prevent oversized runs', async (context) => {

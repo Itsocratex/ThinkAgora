@@ -152,6 +152,16 @@ test('four calls and one technical retry are shared by Tutor and Evaluator', asy
   assert.equal(budget.snapshot().retries, 1);
 });
 
+test('structural recovery admits a fifth ordinary call while preserving the single retry limit', () => {
+  const { LlmBudget } = require('../dist/llm/llm-budget.js');
+  const budget = new LlmBudget({ timeoutMs: 60000, maxTokens: 1000 });
+  budget.allowStructuralRecovery();
+  for (let attempt = 0; attempt < 5; attempt++) budget.take(10, false)();
+  assert.throws(() => budget.take(10, false), { code: 'BUDGET_EXHAUSTED' });
+  budget.take(10, true)();
+  assert.throws(() => budget.take(10, true), { code: 'BUDGET_EXHAUSTED' });
+});
+
 test('concurrent requests reserve the budget and provider token overage blocks further calls', async (context) => {
   let finish;
   let invocations = 0;
@@ -358,4 +368,28 @@ test('parallel in-flight responses cannot both succeed if combined usage exceeds
   assert.equal(values[1].status, 'rejected');
   assert.equal(values[1].reason.code, 'BUDGET_EXHAUSTED');
   assert.equal(budget.snapshot().accountedTokens, 220);
+});
+
+test('OpenRouter sends Sonnet to the cheapest eligible endpoint with bearer auth only', async context => {
+  const model = 'anthropic/claude-sonnet-4.6:floor';
+  const config = new LlmConfig({ ...environment, ANTHROPIC_API_KEY: 'sk-or-test',
+    LLM_TUTOR_MODEL: model, LLM_EVALUATOR_MODEL: model });
+  const fake = context.mock.method(globalThis, 'fetch', async () => anthropicToolResponse(response.output));
+  const adapter = new LangChainAdapter(config);
+  for (const agent of ['tutor', 'evaluator']) {
+    const result = await adapter.generateStructured({ ...request, agent }, {
+      ...config.forAgent(agent), signal: new AbortController().signal,
+    });
+    assert.deepEqual(result.output, response.output);
+    const [url, init] = fake.mock.calls.at(-1).arguments;
+    assert.equal(new URL(url).origin + new URL(url).pathname, 'https://openrouter.ai/api/v1/messages');
+    assert.equal(JSON.parse(init.body).model, model);
+    assert.equal(init.headers.get('authorization'), 'Bearer sk-or-test');
+    assert.equal(init.headers.has('x-api-key'), false);
+    assert.equal(init.redirect, 'error');
+  }
+  await assert.rejects(adapter.generateStructured(request, {
+    ...config.forAgent('tutor'), model: 'claude-sonnet-4-6', signal: new AbortController().signal,
+  }), { code: 'CONFIGURATION' });
+  assert.equal(fake.mock.callCount(), 2);
 });

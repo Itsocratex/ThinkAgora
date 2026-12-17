@@ -1,0 +1,35 @@
+{
+  "CAL01": {
+    "par": [
+      "A",
+      "B1"
+    ],
+    "veredicto": "equivalentes",
+    "dimensiones": {
+      "cobertura": "comparable",
+      "habilidad": "comparable",
+      "exigencia": "comparable"
+    },
+    "anticipada": {
+      "sesion1": "no_anticipada",
+      "sesion2": "no_anticipada"
+    }
+  },
+  "CAL02": {
+    "par": [
+      "A",
+      "B2"
+    ],
+    "veredicto": "diferencia_pedagogica",
+    "dimensiones": {
+      "cobertura": "comparable",
+      "habilidad": "diferente",
+      "exigencia": "diferente"
+    },
+    "anticipada": {
+      "sesion1": "no_anticipada",
+      "sesion2": "anticipada"
+    },
+    "pista": "ya vale 17"
+  }
+}

@@ -3,20 +3,25 @@ name: thinkagora-smoke
 services:
   frontend:
     build: ./apps/frontend
-    ports:
-      - "127.0.0.1:8080:8080"
-    volumes:
-      - ./infra/n8n/smoke-frontend.conf:/etc/nginx/conf.d/default.conf:ro
+    network_mode: service:backend
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
   backend:
     build: ./apps/backend
+    ports:
+      - "127.0.0.1:8080:8080"
     environment:
       N8N_WEBHOOK_URL: http://n8n:5678/webhook/thinkagora-ping
     depends_on:
       n8n:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   n8n:
     image: n8nio/n8n:2.41.3@sha256:fdce8f852ac7abbb2f31a53170bc3c2eeec45c37c0692a99f2d6c11b3822cd98

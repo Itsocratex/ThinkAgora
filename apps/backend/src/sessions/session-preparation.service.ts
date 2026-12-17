@@ -1,10 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   LearningPathInput,
   PreparationResult,
 } from '../tutoring/graphs/learning-path/learning-path.contracts';
+import { writeLearningPathEvidence } from '../tutoring/graphs/learning-path/learning-path-evidence';
+import type { LearningPathEvidence } from '../tutoring/graphs/learning-path/learning-path-evidence';
 import { TutoringService } from '../tutoring/tutoring.service';
 import { toApprovedLearningPath } from './domain/learning-path.types';
 import { SESSION_REPOSITORY } from './repositories/session.repository';
@@ -24,6 +25,9 @@ function isRetryableFailure(result: Extract<PreparationResult, { status: 'ERROR'
 @Injectable()
 export class SessionPreparationService {
   private readonly logger = new Logger(SessionPreparationService.name);
+  private readonly captureEvidence = process.env.NODE_ENV !== 'production'
+    && process.env.THINKAGORA_CAPTURE_SESSION_EVIDENCE === 'true';
+  private readonly captureInvalidOutput = this.captureEvidence && process.env.THINKAGORA_CAPTURE_INVALID_LLM_OUTPUT === 'true';
   private readonly inflight = new Map<string, Promise<void>>();
 
   constructor(
@@ -58,8 +62,12 @@ export class SessionPreparationService {
     input: LearningPathInput,
   ): Promise<void> {
     let result: PreparationResult;
+    const evidence: LearningPathEvidence | undefined = this.captureEvidence
+      ? { captureInvalidOutput: this.captureInvalidOutput, candidates: [], replacements: [], evaluationInputs: [],
+        evaluationProvenance: [], reports: [], decisions: [] }
+      : undefined;
     try {
-      result = await this.tutoring.generateLearningPath(input);
+      result = await this.tutoring.generateLearningPath(input, evidence);
     } catch {
       result = { status: 'ERROR', error: { code: 'ORCHESTRATION_FAILURE' } };
     }
@@ -78,31 +86,25 @@ export class SessionPreparationService {
         toApprovedLearningPath(result.learningPath, result.status === 'APPROVED' ? result.fallbackTargets : []),
       );
 
-    if (applied && this.repository.update(current, expectedVersion) && result.status === 'EXPERIMENTAL') {
+    if (!applied || !this.repository.update(current, expectedVersion)) return;
+    if (result.status === 'EXPERIMENTAL') {
       this.logger.log({
         event: 'learning-path.experimental-published',
         sessionId,
         operationId,
         pedagogicalEvaluation: 'NOT_RUN',
       });
+    }
+    if (evidence) {
       try {
-        const artifact = {
-          sessionId,
-          preparationStartedAt: operation.startedAt,
-          publishedAt: new Date().toISOString(),
-          topic: input.topic,
-          learningObjective: input.learningObjective,
-          model: result.generation?.model ?? null,
-          promptVersion: result.generation?.promptVersion ?? null,
-          pedagogicalEvaluation: 'NOT_RUN',
-          metrics: result.metrics,
-          ...result.learningPath,
-        };
-        await mkdir(generatedSessionsDirectory, { recursive: true, mode: 0o700 });
-        await writeFile(join(generatedSessionsDirectory, `${sessionId}.json`),
-          `${JSON.stringify(artifact, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+        const failedAttempts = await writeLearningPathEvidence(
+          generatedSessionsDirectory, sessionId, operation.startedAt, input, result, evidence,
+        );
+        if (failedAttempts.length) {
+          this.logger.warn({ event: 'learning-path.artifact-write-failed', sessionId, invalidOutputAttempts: failedAttempts });
+        }
       } catch {
-        this.logger.warn({ event: 'learning-path.experimental-artifact-write-failed', sessionId });
+        this.logger.warn({ event: 'learning-path.artifact-write-failed', sessionId });
       }
     }
   }

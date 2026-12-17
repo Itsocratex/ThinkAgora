@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { LlmErrorCode } from '../../../llm/llm-error';
-import type { LlmBudget } from '../../../llm/llm-budget';
 
 const text = z.string().min(1).refine(value => value.trim().length > 0);
 const ids = z.array(text).min(1);
@@ -14,11 +13,12 @@ export const learningPathInputSchema = z.strictObject({
     sources: z.array(z.strictObject({ sourceId: text, content: text })).min(1),
   }),
   narrativeTheme: text,
+  predefinedNarrative: z.strictObject({ title: text, description: text }).optional(),
   questionCount: z.number().int().positive(),
   optionsPerQuestion: z.number().int().min(2),
 });
 
-const questionSchema = z.strictObject({
+export const questionSchema = z.strictObject({
   id: text,
   conceptIds: ids,
   statement: text,
@@ -33,21 +33,26 @@ const questionSchema = z.strictObject({
   sourceIds: ids,
 });
 
+const narrativeFields = {
+  title: text,
+  description: text,
+  mappings: z.array(z.strictObject({ academicConcept: text, narrativeElement: text })).min(1),
+  limitations: z.array(text),
+};
+
+export const generatedNarrativeSchema = z.strictObject(narrativeFields);
+
 export const learningPathCandidateSchema = z.strictObject({
   conceptualPlan: z.strictObject({
     prioritizationRationale: text,
     concepts: z.array(z.strictObject({ id: text, concept: text, objective: text })).min(1),
   }),
-  narrativeContext: z.strictObject({
-    title: text,
-    description: text,
-    mappings: z.array(z.strictObject({ academicConcept: text, narrativeElement: text })).min(1),
-    limitations: z.array(text),
-  }),
+  narrativeContext: generatedNarrativeSchema.partial({ mappings: true, limitations: true }),
   questions: z.array(questionSchema).min(1),
 });
 
-export const RUBRIC_VERSION = 'D11.5-v1';
+export const RUBRIC_VERSION = 'D11.5-v2';
+export const EVALUATION_REPORT_VERSION = 'EvaluationReport-v2';
 
 export const QUESTION_CRITERIA = [
   'academicFidelity',
@@ -75,26 +80,6 @@ const questionCriterion = z.enum(QUESTION_CRITERIA);
 const feedbackCriterion = z.enum(FEEDBACK_CRITERIA);
 const globalCriterion = z.enum(GLOBAL_CRITERIA);
 const binaryCheck = z.literal([0, 1]);
-
-export const questionCriteriaSchema = z.strictObject({
-  academicFidelity: binaryCheck,
-  conceptualAlignment: binaryCheck,
-  reflection: binaryCheck,
-  clarity: binaryCheck,
-  uniqueCorrectAnswer: binaryCheck,
-  distractorQuality: binaryCheck,
-  indirectness: binaryCheck,
-  narrativeConsistency: binaryCheck,
-});
-
-export const feedbackCriteriaSchema = z.strictObject({
-  relevance: binaryCheck,
-  academicFidelity: binaryCheck,
-  indirectness: binaryCheck,
-  usefulness: binaryCheck,
-  clarity: binaryCheck,
-  diagnosticPrudence: binaryCheck,
-});
 
 export const globalCriteriaSchema = z.strictObject({
   coverage: binaryCheck,
@@ -124,20 +109,27 @@ export const evaluationInputSchema = z.strictObject({
   candidate: learningPathCandidateSchema,
 });
 
+export const evaluationScopeSchema = z.strictObject({
+  mode: z.enum(['FULL', 'LOCAL']),
+  candidateRevision: z.number().int().positive(),
+  questionIds: ids,
+});
+
 export const evaluationResultSchema = z.strictObject({
+  formatVersion: z.literal(EVALUATION_REPORT_VERSION),
   rubricVersion: z.literal(RUBRIC_VERSION),
+  scope: evaluationScopeSchema,
   questionChecks: z.array(z.strictObject({
     questionId: text,
-    criteria: questionCriteriaSchema,
+    verdict: binaryCheck,
   })).min(1),
   feedbackChecks: z.array(z.strictObject({
     questionId: text,
     optionId: text,
-    criteria: feedbackCriteriaSchema,
+    verdict: binaryCheck,
   })).min(1),
   globalChecks: globalCriteriaSchema,
   issues: z.array(issueSchema),
-  suggestions: z.array(text),
 });
 
 const feedbackReplacementSchema = z.strictObject({ questionId: text, optionId: text, feedback: text });
@@ -145,10 +137,8 @@ const feedbackReplacementSchema = z.strictObject({ questionId: text, optionId: t
 export const fallbackReplacementsSchema = z.array(feedbackReplacementSchema).min(1);
 
 export const targetedCorrectionOutputSchema = z.strictObject({
-  feedbackReplacements: z.array(feedbackReplacementSchema),
   questionReplacements: z.array(questionSchema),
-}).refine(({ feedbackReplacements, questionReplacements }) =>
-  feedbackReplacements.length + questionReplacements.length > 0);
+});
 
 export type LearningPathInput = z.infer<typeof learningPathInputSchema>;
 export type LearningPathCandidate = z.infer<typeof learningPathCandidateSchema>;
@@ -157,6 +147,7 @@ export type QuestionCriterion = (typeof QUESTION_CRITERIA)[number];
 export type FeedbackCriterion = (typeof FEEDBACK_CRITERIA)[number];
 export type GlobalCriterion = (typeof GLOBAL_CRITERIA)[number];
 export type EvaluationResult = z.infer<typeof evaluationResultSchema>;
+export type EvaluationScope = z.infer<typeof evaluationScopeSchema>;
 export type EvaluationIssue = z.infer<typeof issueSchema>;
 export type FeedbackIssue = Extract<EvaluationIssue, { scope: 'FEEDBACK' }>;
 export type CorrectionTarget = z.infer<typeof targetSchema>;
@@ -165,7 +156,7 @@ export type FallbackReplacements = z.infer<typeof fallbackReplacementsSchema>;
 
 export type CorrectionEvidence = { issues: EvaluationIssue[] } | { diagnostics: string[] };
 export type CorrectionPlan =
-  | { mode: 'TARGETED'; authorizedTargets: [CorrectionTarget, ...CorrectionTarget[]] }
+  | { mode: 'TARGETED'; authorizedQuestionIds: [string, ...string[]] }
   | { mode: 'FULL_REGENERATION' };
 
 export type CorrectionInput =
@@ -188,10 +179,5 @@ export type PreparationErrorCode =
 
 export type PreparationResult =
   | { status: 'APPROVED'; learningPath: LearningPathCandidate; fallbackTargets: CorrectionTarget[] }
-  | {
-    status: 'EXPERIMENTAL';
-    learningPath: LearningPathCandidate;
-    generation: LlmBudget['lastSuccessfulOutput'];
-    metrics: ReturnType<LlmBudget['snapshot']>;
-  }
+  | { status: 'EXPERIMENTAL'; learningPath: LearningPathCandidate }
   | { status: 'ERROR'; error: { code: PreparationErrorCode; llmCode?: LlmErrorCode } };

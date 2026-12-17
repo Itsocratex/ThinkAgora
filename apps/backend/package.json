@@ -7,6 +7,7 @@
     "start": "node dist/main.js",
     "start:dev": "tsc-watch -p tsconfig.json --onSuccess \"node dist/main.js\"",
     "test": "npm run build && node --test",
+    "test:ci": "npm run build && node -e \"require('fs').mkdirSync('reports',{recursive:true})\" && node --test --experimental-test-coverage --test-coverage-include=dist/**/*.js --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/junit.xml --test-reporter=lcov --test-reporter-destination=reports/lcov.info --test-reporter=./scripts/summary.mjs --test-reporter-destination=reports/summary.txt --test-reporter=allure-node-test/reporter --test-reporter-destination=reports/allure.log",
     "test:claude": "npm run build && node --env-file-if-exists=.env scripts/verify-claude.cjs",
     "experiment:tutor": "npm run build && node --env-file-if-exists=.env scripts/run-tutor-experiment.cjs",
     "experiment:evaluator": "npm run build && node --env-file-if-exists=.env scripts/run-evaluator-experiment.cjs"
@@ -24,6 +25,7 @@
   "devDependencies": {
     "@nestjs/testing": "11.2.12",
     "@types/node": "24.19.4",
+    "allure-node-test": "3.16.0",
     "tsc-watch": "7.2.1",
     "typescript": "5.9.3"
   }

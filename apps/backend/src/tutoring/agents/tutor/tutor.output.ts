@@ -1,79 +1,73 @@
-import type { RefinementCtx } from 'zod';
+import { randomInt } from 'node:crypto';
+import { z } from 'zod';
 import {
+  generatedNarrativeSchema,
   learningPathCandidateSchema,
-  targetedCorrectionOutputSchema,
+  questionSchema,
 } from '../../graphs/learning-path/learning-path.contracts';
 import type { LearningPathCandidate } from '../../graphs/learning-path/learning-path.contracts';
 
-const distractorFields = ['possibleMisconception', 'feedback'] as const;
-type QuestionField = 'questions' | 'questionReplacements';
+const option = questionSchema.shape.options.element;
+const tutorQuestion = questionSchema.omit({ options: true, correctOptionId: true }).extend({
+  correctOption: option.pick({ id: true, text: true }),
+  distractors: z.array(option.extend({
+    possibleMisconception: option.shape.possibleMisconception.unwrap(),
+    feedback: option.shape.feedback.unwrap(),
+  })).min(1),
+});
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+export const tutorCandidateOutput = {
+  schema: learningPathCandidateSchema.extend({
+    narrativeContext: generatedNarrativeSchema,
+    questions: z.array(tutorQuestion).min(1),
+  }),
+};
+export const tutorFixedCandidateOutput = {
+  schema: tutorCandidateOutput.schema.omit({ narrativeContext: true }),
+};
+export const tutorCorrectionOutput = {
+  schema: z.strictObject({ questionReplacements: z.array(tutorQuestion) }),
+};
+
+type TutorQuestion = z.infer<typeof tutorQuestion>;
+type Question = LearningPathCandidate['questions'][number];
+
+function shuffle<T>(values: T[]): T[] {
+  for (let index = values.length - 1; index > 0; index--) {
+    const swap = randomInt(index + 1);
+    [values[index], values[swap]] = [values[swap], values[index]];
+  }
+  return values;
 }
 
-function normalizeQuestions(output: unknown, field: QuestionField): unknown {
-  if (!isRecord(output)) return output;
-  const questions = output[field];
-  if (!Array.isArray(questions)) return output;
-
-  return {
-    ...output,
-    [field]: questions.map(question => {
-      if (!isRecord(question) || typeof question.correctOptionId !== 'string'
-        || question.correctOptionId.trim().length === 0 || !Array.isArray(question.options)) {
-        return question;
-      }
-      const options = question.options;
-      const matchesCorrect = (option: unknown): option is Record<string, unknown> =>
-        isRecord(option) && option.id === question.correctOptionId;
-      if (options.filter(matchesCorrect).length !== 1) return question;
-
-      return {
-        ...question,
-        options: options.map(option => {
-          if (!matchesCorrect(option)) return option;
-          const normalized = { ...option };
-          for (const key of distractorFields) {
-            const value = normalized[key];
-            if (value === null || (typeof value === 'string' && value.trim().length === 0)) {
-              delete normalized[key];
-            }
-          }
-          return normalized;
-        }),
-      };
-    }),
-  };
-}
-
-function requireDistractorFields(
-  questions: LearningPathCandidate['questions'], field: QuestionField, context: RefinementCtx,
-): void {
-  questions.forEach((question, questionIndex) => {
-    question.options.forEach((option, optionIndex) => {
-      if (option.id === question.correctOptionId) return;
-      for (const key of distractorFields) {
-        if (option[key] === undefined) {
-          context.addIssue({
-            code: 'custom',
-            path: [field, questionIndex, 'options', optionIndex, key],
-            message: `${key} is required for incorrect alternatives.`,
-          });
-        }
-      }
-    });
+export function placeTutorQuestions(questions: TutorQuestion[], optionsPerQuestion: number): Question[] {
+  const positions = Array.from({ length: optionsPerQuestion }, (_, index) => index);
+  let positionsForBatch: number[] = [];
+  return questions.map((question, index) => {
+    if (index % optionsPerQuestion === 0) positionsForBatch = shuffle([...positions]);
+    return placeTutorQuestion(question, positionsForBatch[index % optionsPerQuestion]);
   });
 }
 
-export const tutorCandidateOutput = {
-  schema: learningPathCandidateSchema.superRefine((candidate, context) =>
-    requireDistractorFields(candidate.questions, 'questions', context)),
-  normalizeOutput: (output: unknown) => normalizeQuestions(output, 'questions'),
-};
-
-export const tutorCorrectionOutput = {
-  schema: targetedCorrectionOutputSchema.superRefine((correction, context) =>
-    requireDistractorFields(correction.questionReplacements, 'questionReplacements', context)),
-  normalizeOutput: (output: unknown) => normalizeQuestions(output, 'questionReplacements'),
-};
+export function placeTutorQuestion(
+  { correctOption, distractors, ...question }: TutorQuestion,
+  correctPosition: number,
+  previousOptions?: Question['options'],
+): Question {
+  // Keep existing IDs in their visible slots where the replacement still contains those distractors.
+  const options = [...distractors];
+  if (previousOptions) {
+    const previousPosition = new Map(previousOptions.map(({ id }, index) => [id, index]));
+    options.sort((a, b) => (previousPosition.get(a.id) ?? previousOptions.length)
+      - (previousPosition.get(b.id) ?? previousOptions.length));
+  }
+  return {
+    ...question,
+    correctOptionId: correctOption.id,
+    options: [
+      ...options.slice(0, correctPosition),
+      correctOption,
+      ...options.slice(correctPosition),
+    ],
+  };
+}

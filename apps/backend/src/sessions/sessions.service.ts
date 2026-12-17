@@ -54,6 +54,7 @@ export class SessionsService {
         sources: prepContext.academicContext.sources.map(source => ({ ...source })),
       },
       narrativeTheme: prepContext.narrativeTheme,
+      predefinedNarrative: prepContext.predefinedNarrative,
       questionCount: prepContext.questionCount,
       optionsPerQuestion: prepContext.optionsPerQuestion,
     });

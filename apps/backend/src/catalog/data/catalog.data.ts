@@ -97,7 +97,11 @@ export const CATALOG_TOPICS: readonly CatalogTopicRecord[] = [
     description: '¿Cómo guarda y actualiza un programa un dato que cambia mientras se ejecuta?',
     preparation: {
       learningObjective: 'Comprender el propósito de las variables y distinguir cómo representan, almacenan y actualizan información, considerando el identificador, el valor, el tipo de dato, la asignación y el estado del programa mediante situaciones de razonamiento conceptual.',
-      narrativeTheme: 'Fútbol',
+      narrativeTheme: 'Básquet',
+      predefinedNarrative: {
+        title: 'El marcador de un partido de básquet',
+        description: 'Eres responsable de registrar los datos de tu equipo durante un partido de básquet. En una pizarra anotas sus puntos y los actualizas conforme avanza el juego. Usaremos esta situación para reflexionar sobre cómo un programa guarda, consulta y cambia datos.',
+      },
       questionCount: 6,
       optionsPerQuestion: 4,
       academicContext: {

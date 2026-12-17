@@ -1,0 +1,79 @@
+name: ThinkAgora · Recrear PROD
+on:
+  workflow_dispatch:
+    inputs:
+      verified_id:
+        description: ID completo del primer PROD verificado (ejecución-intento)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  authorize:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validar operadores y restricción del entorno
+        env:
+          OPERATORS: ${{ vars.PROD_OPERATORS }}
+        run: |
+          jq -en --argjson allowed "$OPERATORS" --arg actor "$GITHUB_ACTOR" --arg trigger "$GITHUB_TRIGGERING_ACTOR" '
+            ($allowed | type == "array") and ($allowed | index($actor) != null and index($trigger) != null)'
+          endpoint="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/prod-recreate"
+          curl -fsS "$endpoint" | jq -e '.deployment_branch_policy.custom_branch_policies == true'
+          curl -fsS "$endpoint/deployment-branch-policies" |
+            jq -e '.total_count == 1 and .branch_policies[0].name == "main" and .branch_policies[0].type == "branch"'
+
+  recreate:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    environment: prod-recreate
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    concurrency:
+      group: thinkagora-prod
+      cancel-in-progress: false
+      queue: max
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_STATE_BUCKET: ${{ vars.AWS_STATE_BUCKET }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: '1.17.2'
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_PROD_RECREATE_ROLE }}
+      - name: Comprobar registro, aprobación y digests de ECR
+        id: verified
+        env:
+          VERIFIED_ID: ${{ inputs.verified_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verified-release.sh load
+      - name: Reservar y recrear PROD
+        id: start
+        env:
+          RELEASE_IMAGES: ${{ steps.verified.outputs.images }}
+          RELEASE_SHA: ${{ steps.verified.outputs.sha }}
+        run: GITHUB_SHA="$RELEASE_SHA" bash scripts/aws-environment.sh recreate prod
+      - name: Verificar la versión original
+        env:
+          RELEASE_SHA: ${{ steps.verified.outputs.sha }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          REVIEW_MINUTES: ${{ vars.PROD_REVIEW_MINUTES || '60' }}
+        run: |
+          GITHUB_SHA="$RELEASE_SHA" bash scripts/deploy-aws-release.sh prod
+          GITHUB_SHA="$RELEASE_SHA" bash scripts/aws-environment.sh ready prod "$REVIEW_MINUTES"
+      - name: Limpiar solo el intento fallido
+        if: failure() && steps.start.outcome != 'skipped'
+        run: bash scripts/aws-environment.sh cleanup-failed prod "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

@@ -1,13 +1,15 @@
 require('reflect-metadata');
 const { createHash, randomBytes } = require('node:crypto');
-const { mkdir, readFile, writeFile } = require('node:fs/promises');
+const { mkdir, readdir, readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { NestFactory } = require('@nestjs/core');
 const { Test } = require('@nestjs/testing');
 
 const { AppModule } = require('../dist/app.module.js');
+const { CatalogService } = require('../dist/catalog/catalog.service.js');
 const { MockLlmProvider } = require('../dist/llm/adapters/mock-llm.provider.js');
 const { LlmBudget } = require('../dist/llm/llm-budget.js');
+const { writeInvalidOutputArtifacts } = require('../dist/llm/invalid-output-artifact.js');
 const { LlmConfig } = require('../dist/llm/config/llm.config.js');
 const { LlmError } = require('../dist/llm/llm-error.js');
 const { LLM_PROVIDER } = require('../dist/llm/interfaces/llm-provider.js');
@@ -15,20 +17,27 @@ const { LlmService } = require('../dist/llm/llm.service.js');
 const { EvaluatorAgent } = require('../dist/tutoring/agents/evaluator/evaluator.agent.js');
 const { EvaluatorInputError, validateEvaluationInput } = require('../dist/tutoring/agents/evaluator/evaluator.input.js');
 const { EVALUATOR_PROMPT_VERSION } = require('../dist/tutoring/agents/evaluator/prompts/evaluator.prompt.js');
+const { EVALUATOR_OUTPUT_VERSION } = require('../dist/tutoring/agents/evaluator/evaluator.output.js');
 const { TutorAgent } = require('../dist/tutoring/agents/tutor/tutor.agent.js');
-const { TUTOR_PROMPT_VERSION } = require('../dist/tutoring/agents/tutor/prompts/tutor.prompt.js');
+const { TUTOR_PROMPT_VERSION, TUTOR_CORRECTION_PROMPT_VERSION } = require('../dist/tutoring/agents/tutor/prompts/tutor.prompt.js');
+const { LearningPathGraph } = require('../dist/tutoring/graphs/learning-path/learning-path.graph.js');
+const { LearningPathValidator } = require('../dist/tutoring/validators/learning-path.validator.js');
+const { tariff, estimateUsd } = require('./run-tutor-experiment.cjs');
+const calibration = require('../experiments/fixtures/evaluator-calibration-length.json');
 const {
   FEEDBACK_CRITERIA,
   GLOBAL_CRITERIA,
   QUESTION_CRITERIA,
   RUBRIC_VERSION,
   evaluationResultSchema,
+  EVALUATION_REPORT_VERSION,
   learningPathCandidateSchema,
   learningPathInputSchema,
 } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { TutoringModule } = require('../dist/tutoring/tutoring.module.js');
 const {
   findEvaluationReportViolations,
+  fullEvaluationScope,
   validateEvaluationReport,
 } = require('../dist/tutoring/validators/evaluation-report.validator.js');
 
@@ -169,6 +178,8 @@ function parseCliArgs(argv = []) {
   let artifactsRoot = DEFAULT_ARTIFACTS_ROOT;
   let scenariosPath = DEFAULT_SCENARIOS_PATH;
   let sourcePath = null;
+  let calibrationId = null;
+  let baselinePath = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -207,6 +218,10 @@ function parseCliArgs(argv = []) {
       scenarioId = validateSafeIdentifier('--scenario', arg.slice('--scenario='.length));
     } else if (arg === '--scenario') {
       scenarioId = validateSafeIdentifier('--scenario', nextValue());
+    } else if (arg.startsWith('--calibration=')) {
+      calibrationId = validateSafeIdentifier('--calibration', arg.slice('--calibration='.length));
+    } else if (arg.startsWith('--baseline=')) {
+      baselinePath = path.resolve(arg.slice('--baseline='.length));
     } else if (arg.startsWith('--max-scenarios=')) {
       maxScenarios = parsePositiveIntFlag('--max-scenarios', arg.slice('--max-scenarios='.length), MAX_SCENARIOS_CAP);
     } else if (arg === '--max-scenarios') {
@@ -258,6 +273,11 @@ function parseCliArgs(argv = []) {
     );
   }
 
+  if ((baselinePath && !calibrationId)
+    || (calibrationId && (scenarioId || maxScenarios !== 1 || runs !== 1 || sourcePath || scenariosPath !== DEFAULT_SCENARIOS_PATH))) {
+    throw new ExperimentUsageError('INVALID_CALIBRATION_FLAGS', 'La calibración admite un único caso y usa el material de catálogo de la sesión original.');
+  }
+
   return {
     mode: liveFlag ? 'live' : 'simulated',
     liveConfirmed: liveFlag,
@@ -269,6 +289,8 @@ function parseCliArgs(argv = []) {
     artifactsRoot,
     scenariosPath,
     sourcePath,
+    calibrationId,
+    baselinePath,
   };
 }
 
@@ -326,26 +348,20 @@ function buildDefaultSimulatedCandidate(input) {
 }
 
 function buildNeutralSimulatedReport(candidate) {
-  const makeCriteria = (keys) => Object.fromEntries(keys.map(key => [key, 1]));
   return {
     rubricVersion: RUBRIC_VERSION,
-    questionChecks: candidate.questions.map(question => ({
-      questionId: question.id,
-      criteria: makeCriteria(QUESTION_CRITERIA),
-    })),
-    feedbackChecks: candidate.questions.flatMap(question =>
+    formatVersion: EVALUATOR_OUTPUT_VERSION,
+    scope: fullEvaluationScope(candidate),
+    evaluatedQuestionIds: candidate.questions.map(question => question.id),
+    evaluatedDistractors: candidate.questions.flatMap(question =>
       question.options
         .filter(option => option.id !== question.correctOptionId)
         .map(option => ({
           questionId: question.id,
           optionId: option.id,
-          criteria: makeCriteria(FEEDBACK_CRITERIA),
         }))),
-    globalChecks: makeCriteria(GLOBAL_CRITERIA),
+    evaluatedGlobalCriteria: [...GLOBAL_CRITERIA],
     issues: [],
-    suggestions: [
-      '[SIMULATED] Informe sintético neutro de infraestructura; no representa evaluación semántica real del LLM.',
-    ],
   };
 }
 
@@ -435,20 +451,11 @@ function injectControlledDefect(originalCandidate) {
 
 function summarizeReportVerdict(report) {
   if (!report) return null;
-  let failingCriteriaCount = 0;
-  for (const check of report.questionChecks) {
-    for (const key of QUESTION_CRITERIA) if (check.criteria[key] === 0) failingCriteriaCount++;
-  }
-  for (const check of report.feedbackChecks) {
-    for (const key of FEEDBACK_CRITERIA) if (check.criteria[key] === 0) failingCriteriaCount++;
-  }
-  for (const key of GLOBAL_CRITERIA) if (report.globalChecks[key] === 0) failingCriteriaCount++;
-
+  const failingCriteriaCount = report.issues.length;
   return {
     allCriteriaPass: failingCriteriaCount === 0 && report.issues.length === 0,
     failingCriteriaCount,
     issuesCount: report.issues.length,
-    suggestionsCount: report.suggestions.length,
   };
 }
 
@@ -505,8 +512,11 @@ function compareEvaluationReports(originalReport, mutatedReport, defect) {
 
   const origTarget = findFeedbackCheck(originalReport, questionId, optionId);
   const mutTarget = findFeedbackCheck(mutatedReport, questionId, optionId);
-  const before = origTarget ? origTarget.criteria[criterion] : null;
-  const after = mutTarget ? mutTarget.criteria[criterion] : null;
+  const recorded = (report, scope, check, key) => report.issues.some(issue =>
+    issue.scope === scope && issue.questionId === check.questionId && issue.optionId === check.optionId
+    && issue.criterion === key) ? 0 : 1;
+  const before = origTarget ? recorded(originalReport, 'FEEDBACK', origTarget, criterion) : null;
+  const after = mutTarget ? recorded(mutatedReport, 'FEEDBACK', mutTarget, criterion) : null;
 
   const matchingIssueInMutated = mutatedReport.issues.find(issue =>
     issue.scope === 'FEEDBACK'
@@ -516,38 +526,42 @@ function compareEvaluationReports(originalReport, mutatedReport, defect) {
 
   const collateralChanges = [];
 
-  const origQuestions = new Map(originalReport.questionChecks.map(c => [c.questionId, c.criteria]));
+  const origQuestions = new Map(originalReport.questionChecks.map(c => [c.questionId, c]));
   for (const check of mutatedReport.questionChecks) {
     const prev = origQuestions.get(check.questionId);
     if (!prev) continue;
     for (const key of QUESTION_CRITERIA) {
-      if (prev[key] !== check.criteria[key]) {
+      const before = recorded(originalReport, 'QUESTION', prev, key);
+      const after = recorded(mutatedReport, 'QUESTION', check, key);
+      if (before !== after) {
         collateralChanges.push({
           scope: 'QUESTION',
           questionId: check.questionId,
           criterion: key,
-          before: prev[key],
-          after: check.criteria[key],
+          before,
+          after,
         });
       }
     }
   }
 
   const pairKey = (qId, oId) => JSON.stringify([qId, oId]);
-  const origFeedbacks = new Map(originalReport.feedbackChecks.map(c => [pairKey(c.questionId, c.optionId), c.criteria]));
+  const origFeedbacks = new Map(originalReport.feedbackChecks.map(c => [pairKey(c.questionId, c.optionId), c]));
   for (const check of mutatedReport.feedbackChecks) {
     const prev = origFeedbacks.get(pairKey(check.questionId, check.optionId));
     if (!prev) continue;
     for (const key of FEEDBACK_CRITERIA) {
       const isExpectedTarget = check.questionId === questionId && check.optionId === optionId && key === criterion;
-      if (!isExpectedTarget && prev[key] !== check.criteria[key]) {
+      const before = recorded(originalReport, 'FEEDBACK', prev, key);
+      const after = recorded(mutatedReport, 'FEEDBACK', check, key);
+      if (!isExpectedTarget && before !== after) {
         collateralChanges.push({
           scope: 'FEEDBACK',
           questionId: check.questionId,
           optionId: check.optionId,
           criterion: key,
-          before: prev[key],
-          after: check.criteria[key],
+          before,
+          after,
         });
       }
     }
@@ -692,11 +706,20 @@ async function createExperimentRuntime({
   const defaultResponder = async (arg) => {
     const request = arg && arg.request ? arg.request : arg;
     if (request.agent === 'tutor') {
+      const { questions, narrativeContext, ...candidate } = buildDefaultSimulatedCandidate(learningPathInputForMock);
       return {
-        output: buildDefaultSimulatedCandidate(learningPathInputForMock),
+        output: {
+          ...candidate,
+          ...(!learningPathInputForMock.predefinedNarrative ? { narrativeContext } : {}),
+          questions: questions.map(({ options, correctOptionId, ...question }) => ({
+            ...question,
+            correctOption: options.find(option => option.id === correctOptionId),
+            distractors: options.filter(option => option.id !== correctOptionId),
+          })),
+        },
         model: tutorCfg.model,
         usage: { inputTokens: 120, outputTokens: 240 },
-        finishReason: 'tool_use',
+        finishReason: 'end_turn',
       };
     }
     const receivedCandidate = extractCandidateFromEvaluatorUserMessage(request.messages[1].content);
@@ -994,7 +1017,9 @@ async function executeScenarioRun({
         budget = new LlmBudget({
           maxTokens: runtime.configured.executionMaxTokens,
           timeoutMs: experimentalExecutionTimeoutMs,
-        });
+        }, false, diagnostics ? [
+          ...learningPathInput.academicContext.sources.map(({ content }) => content), ...secrets,
+        ] : undefined);
         recordStage('RUNTIME_INITIALIZED', 'OK');
       } catch (error) {
         failedAtStage = 'RUNTIME_INITIALIZED';
@@ -1466,6 +1491,8 @@ async function executeScenarioRun({
       artifacts: ARTIFACT_FILES,
     };
 
+    const failedInvalidOutputAttempts = await writeInvalidOutputArtifacts(runDir, budget?.invalidOutputs);
+    if (failedInvalidOutputAttempts.length) summaryArtifact.failedInvalidOutputAttempts = failedInvalidOutputAttempts;
     const filesToWrite = [
       ['input.json', inputArtifact],
       ['tutor-output.json', tutorOutputArtifact],
@@ -1494,8 +1521,207 @@ async function executeScenarioRun({
   };
 }
 
+function measureAlternativeLengths(candidate) {
+  const correctPositions = {};
+  const questions = candidate.questions.map(question => {
+    const alternatives = question.options.map(({ id, text }, index) => ({
+      id, position: index + 1, characters: Array.from(text).length,
+      words: (text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? []).length,
+    }));
+    const correct = alternatives.find(option => option.id === question.correctOptionId);
+    const distractors = alternatives.filter(option => option !== correct);
+    correctPositions[correct.position] = (correctPositions[correct.position] ?? 0) + 1;
+    const ratios = {};
+    const strictlyLongest = {};
+    for (const unit of ['characters', 'words']) {
+      const average = distractors.reduce((sum, option) => sum + option[unit], 0) / distractors.length;
+      ratios[unit] = average ? Number((correct[unit] / average).toFixed(3)) : null;
+      strictlyLongest[unit] = distractors.every(option => correct[unit] > option[unit]);
+    }
+    return { questionId: question.id, correct, alternatives, ratios, strictlyLongest };
+  });
+  const longest = Object.fromEntries(['characters', 'words'].map(unit => {
+    const count = questions.filter(question => question.strictlyLongest[unit]).length;
+    return [unit, { count, percentage: Number((100 * count / questions.length).toFixed(2)) }];
+  }));
+  return { longest, correctPositions, questions };
+}
+
+async function loadCalibrationBaseline(directory) {
+  if (!directory) {
+    const root = path.join(BACKEND_ROOT, '.artifacts', 'generated-sessions');
+    const entries = await readdir(root, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const matches = entries.filter(entry => entry.isDirectory() && entry.name.endsWith(`--${calibration.baselineExecutionId}`));
+    if (matches.length !== 1) {
+      throw new ExperimentUsageError('CALIBRATION_BASELINE_REQUIRED', 'Indica --baseline=<carpeta de la ejecución original>.');
+    }
+    directory = path.join(root, matches[0].name);
+  }
+  const [summary, captured] = await Promise.all(['summary.json', 'input.json'].map(async file =>
+    JSON.parse(await readFile(path.join(directory, file), 'utf8'))));
+  const original = summary.published?.candidate;
+  if (summary.executionId !== calibration.baselineExecutionId || summary.status !== 'APPROVED'
+      || !original || sha256(JSON.stringify(original, null, 2)) !== summary.published.sha256) {
+    throw new ExperimentUsageError('CALIBRATION_BASELINE_MISMATCH', 'La evidencia no corresponde al candidato publicado de referencia.');
+  }
+  const prep = new CatalogService().getPreparationContext('sub_01', 'topic_01');
+  const { subject, topic, academicContext, ...config } = prep;
+  const { sources, sha256: _inputHash, ...capturedConfig } = captured;
+  const inputConfig = { ...config, subject: subject.name, topic: topic.name, phase: 'FUNDAMENTALS' };
+  const sourceHashes = academicContext.sources.map(({ sourceId, content }) => ({ sourceId, sha256: sha256(content) }));
+  if (sha256(inputConfig) !== sha256(capturedConfig) || sha256(sourceHashes) !== sha256(sources)) {
+    throw new ExperimentUsageError('CALIBRATION_INPUT_DRIFT', 'El catálogo actual difiere de la entrada histórica de la sesión.');
+  }
+  return { original, input: { ...inputConfig, academicContext }, sourceHashes, publishedHash: summary.published.sha256 };
+}
+
+function calibrationMock(original, scenario) {
+  return async ({ request }) => {
+    if (request.agent === 'tutor') {
+      const { options, correctOptionId, ...question } = original.questions.find(item => item.id === scenario.questionId);
+      return {
+        output: { questionReplacements: [{
+          ...question, correctOption: options.find(item => item.id === correctOptionId),
+          distractors: options.filter(item => item.id !== correctOptionId),
+        }] },
+        usage: { inputTokens: 120, outputTokens: 240 },
+      };
+    }
+    const message = request.messages[1].content;
+    const candidate = extractCandidateFromEvaluatorUserMessage(message);
+    const scopeJson = /<evaluation_scope_json>(.*?)<\/evaluation_scope_json>/s.exec(message)[1];
+    const scope = JSON.parse(unescapeXml(scopeJson));
+    const report = buildNeutralSimulatedReport(candidate);
+    report.scope = scope;
+    const { scope: issueScope, criterion } = scenario.expected;
+    if (scope.candidateRevision === 1 && issueScope) {
+      report.issues.push({
+        scope: issueScope, criterion, questionId: scenario.questionId,
+        ...(issueScope === 'FEEDBACK' ? { optionId: scenario.optionId } : {}),
+        reason: scenario.rationale, correctionInstruction: 'Restaurar la validez del elemento señalado.',
+      }, ...(scenario.simulatedRegressionFindings ?? []));
+    }
+    return { output: report, usage: { inputTokens: 180, outputTokens: 95 } };
+  };
+}
+
+async function runCalibration(parsed, overrides) {
+  const scenario = calibration.cases.find(item => item.id === parsed.calibrationId);
+  if (!scenario) throw new ExperimentUsageError('UNKNOWN_CALIBRATION_CASE', 'Usa un caso entre CAL-01 y CAL-05.');
+  if (process.env.NODE_ENV !== 'production' && process.env.THINKAGORA_EXPERIMENTAL_TUTOR_ONLY === 'true') {
+    throw new ExperimentUsageError('CALIBRATION_REQUIRES_EVALUATOR', 'Desactiva THINKAGORA_EXPERIMENTAL_TUTOR_ONLY para calibrar.');
+  }
+  const { original, input, sourceHashes, publishedHash } = await loadCalibrationBaseline(parsed.baselinePath);
+  const variant = structuredClone(original);
+  const question = variant.questions.find(item => item.id === scenario.questionId);
+  const target = scenario.optionId ? question?.options.find(item => item.id === scenario.optionId) : question;
+  if (typeof target?.[scenario.field] !== 'string') {
+    throw new ExperimentUsageError('CALIBRATION_TARGET_MISSING', 'El candidato no contiene el campo que se debe mutar.');
+  }
+  const before = target[scenario.field];
+  const after = scenario.value ?? before + scenario.append;
+  target[scenario.field] = after;
+  const mutation = { questionId: scenario.questionId, optionId: scenario.optionId, field: scenario.field, before, after };
+  const validation = new LearningPathValidator();
+  if (!validation.validateCandidate(input, original).valid || !validation.validateCandidate(input, variant).valid) {
+    throw new ExperimentUsageError('CALIBRATION_INVALID_CANDIDATE', 'El candidato original o su mutación no superan la validación estructural.');
+  }
+
+  const runId = parsed.runId ?? generateRunId(scenario.id);
+  const runDir = await prepareExclusiveRunDir(overrides.artifactsRoot ?? parsed.artifactsRoot, runId);
+  const startedAt = new Date().toISOString();
+  const evidence = { captureInvalidOutput: parsed.diagnostics, candidates: [], replacements: [], evaluationInputs: [],
+    evaluationProvenance: [], reports: [], decisions: [] };
+  let regenerationBlocked = false;
+  let runtime;
+  let result;
+  try {
+    runtime = await (overrides.createRuntime ?? createExperimentRuntime)({
+      mode: parsed.mode, liveConfirmed: parsed.liveConfirmed, env: overrides.env ?? process.env,
+      learningPathInputForMock: input, mockResponder: overrides.mockResponder ?? calibrationMock(original, scenario),
+    });
+    const graph = new LearningPathGraph(runtime.llmService, {
+      tutor: {
+        generate: async () => structuredClone(variant),
+        correct: (request, budget, candidateRevision) => {
+          if (request.mode === 'TARGETED') return runtime.tutor.correct(request, budget, candidateRevision);
+          regenerationBlocked = true;
+          throw new LlmError('INVALID_OUTPUT');
+        },
+      },
+      evaluator: runtime.evaluator,
+      validation,
+    });
+    result = await graph.execute(input, evidence);
+  } catch (error) {
+    result = { status: 'ERROR', error: { code: error instanceof LlmError ? error.code : 'ORCHESTRATION_FAILURE' } };
+  } finally {
+    await runtime?.close();
+  }
+
+  const initial = evidence.reports.find(({ valid }) => valid)?.content;
+  const expected = { ...scenario.expected, questionId: scenario.questionId,
+    ...(scenario.expected.scope === 'FEEDBACK' ? { optionId: scenario.optionId } : {}) };
+  const findings = initial?.issues ?? [];
+  const detected = initial ? findings.some(issue => issue.scope === expected.scope && issue.criterion === expected.criterion
+    && issue.questionId === expected.questionId && (!expected.optionId || issue.optionId === expected.optionId)) : null;
+  const initialApproval = initial ? !findings.length : null;
+  const action = result.status !== 'APPROVED' ? 'ERROR'
+    : result.fallbackTargets.length ? 'FALLBACK' : evidence.evaluationInputs.at(-1)?.mode === 'LOCAL' ? 'LOCAL'
+      : evidence.evaluationInputs.length > 1 ? 'FULL' : 'APPROVE';
+  const actionMatches = expected.action === action && (
+    action === 'FALLBACK' ? evidence.evaluationInputs.length === 1 && result.fallbackTargets.length === 1
+      && result.fallbackTargets[0].questionId === expected.questionId && result.fallbackTargets[0].optionId === expected.optionId
+      : action === 'LOCAL' ? evidence.evaluationInputs.at(-1).questionIds.length === 1
+        && evidence.evaluationInputs.at(-1).questionIds[0] === expected.questionId
+        : true
+  );
+  const matched = Boolean(initial && (expected.scope ? detected : initialApproval) && actionMatches);
+  const attempts = evidence.budget?.attempts ?? [];
+  const metrics = evidence.budget?.snapshot() ?? null;
+  const knownTariff = attempts.length > 0 && (parsed.mode === 'simulated' || attempts.every(({ model }) => model === 'claude-sonnet-4-6'));
+  const versions = { evaluator: EVALUATOR_PROMPT_VERSION, tutorCorrection: TUTOR_CORRECTION_PROMPT_VERSION,
+    rubric: RUBRIC_VERSION, report: EVALUATION_REPORT_VERSION, evaluatorOutput: EVALUATOR_OUTPUT_VERSION };
+  const status = result.status === 'ERROR' && !initial ? 'ERROR' : matched ? 'COMPLETED' : 'FAILED';
+  const statusReason = matched ? 'EXPECTED_OUTCOME' : result.error?.code ?? 'CALIBRATION_MISMATCH';
+  const { academicContext, ...context } = input;
+  const revisionHashes = evidence.candidates.map(({ candidateRevision, content }) => ({
+    candidateRevision, sha256: sha256(content),
+    questions: content.questions.map(item => ({ questionId: item.id, sha256: sha256(item) })),
+  }));
+  const failedInvalidOutputAttempts = await writeInvalidOutputArtifacts(runDir, evidence.budget?.invalidOutputs);
+  const artifacts = {
+    'input.json': { ...context, sources: sourceHashes, baselineExecutionId: calibration.baselineExecutionId, publishedHash, mutation, expected },
+    'tutor-output.json': { original, variant, revisions: evidence.candidates, revisionHashes, corrections: evidence.replacements },
+    'evaluator-input.json': { scopes: evidence.evaluationInputs, revisionHashes },
+    'evaluator-output.json': { reports: evidence.reports, provenance: evidence.evaluationProvenance, initialFindings: findings, detected },
+    'backend-validation.json': { decisions: evidence.decisions, regenerationBlocked, result },
+    'execution-trace.json': { attempts, metrics, configuration: runtime?.configured,
+      cost: { usd: knownTariff ? estimateUsd(metrics.inputTokens, metrics.outputTokens) : null,
+        tariff: knownTariff ? tariff : null, simulated: parsed.mode === 'simulated',
+        incompleteUsage: (metrics?.attemptsWithoutUsage ?? 0) > 0 } },
+    'summary.json': { runId, caseId: scenario.id, version: calibration.version, startedAt, finishedAt: new Date().toISOString(),
+      mode: parsed.mode, versions, status, statusReason, finalPreparationStatus: result.status, expected, detected, action, matched,
+      ...(failedInvalidOutputAttempts.length ? { failedInvalidOutputAttempts } : {}),
+      falseApproval: parsed.mode === 'live' && initial ? Boolean(expected.scope && initialApproval) : null,
+      possibleFalseRejection: parsed.mode === 'live' && initial ? Boolean(!expected.scope && !initialApproval) : null,
+      length: { original: measureAlternativeLengths(original), variant: measureAlternativeLengths(variant) } },
+  };
+  const secrets = [...(runtime?.secrets ?? []), (overrides.env ?? process.env).ANTHROPIC_API_KEY,
+    ...academicContext.sources.map(({ content }) => content)];
+  for (const file of ARTIFACT_FILES) {
+    await writeFile(path.join(runDir, file), serializeSanitized(artifacts[file], secrets), { flag: 'wx' });
+  }
+  if (!overrides.silent) console.log(`[${parsed.mode.toUpperCase()}] ${scenario.id}: ${status} (${action}) -> ${runDir}`);
+  return { mode: parsed.mode, results: [{ runId, runDir, status, statusReason, exitCode: EXIT[status] }], exitCode: EXIT[status] };
+}
+
 async function runExperimentCli(argv = process.argv.slice(2), overrides = {}) {
   const parsed = parseCliArgs(argv);
+  if (parsed.calibrationId) return runCalibration(parsed, overrides);
   const catalog = overrides.catalog ?? await loadScenariosCatalog(parsed.scenariosPath);
   const scenarios = selectScenarios(catalog, parsed.scenarioId, parsed.maxScenarios);
 

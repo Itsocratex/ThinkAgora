@@ -6,10 +6,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { tutorWire } = require('../test-support/tutor-wire.cjs');
 
 const backend = path.resolve(__dirname, '..');
 const fixturePath = path.join(backend, 'experiments', 'fixtures', 'variables-fundamentos.md');
 const runner = require('../scripts/run-tutor-experiment.cjs');
+const { TUTOR_CORRECTION_PROMPT_VERSION } = require('../dist/tutoring/agents/tutor/prompts/tutor.prompt.js');
 
 // ---- Child-process harness: runs the real runner with a mocked LLM provider (no paid calls). ----
 if (process.env.TUTOR_EXPERIMENT_HARNESS) {
@@ -32,7 +34,7 @@ if (process.env.TUTOR_EXPERIMENT_HARNESS) {
     const provider = new MockLlmProvider(async () => {
       stats.providerCalls++;
       if (config.throwError) throw new Error('provider unavailable');
-      return { output: config.response, usage: { inputTokens: 4, outputTokens: 6 } };
+      return { output: tutorWire(config.response), usage: { inputTokens: 4, outputTokens: 6 } };
     });
     return { tutor: new TutorAgent(new LlmService(provider, new LlmConfig(env))), close: async () => {} };
   };
@@ -76,8 +78,13 @@ function makeCandidate(questionCount = 6, optionCount = 4, correct = 'A') {
   };
 }
 
-const feedbackReplacement = (questionId, optionId) => ({ questionId, optionId, feedback: `¿Qué relación hay en ${questionId}/${optionId}?` });
-const correctionOutput = (feedbackReplacements, questionReplacements = []) => ({ feedbackReplacements, questionReplacements });
+const correctionOutput = questionReplacements => ({ questionReplacements });
+
+function replacement(questionId, optionId, candidate = makeCandidate()) {
+  const question = structuredClone(candidate.questions.find(item => item.id === questionId));
+  question.options.find(option => option.id === optionId).feedback = '¿Qué relación se conserva?';
+  return question;
+}
 
 function execute(context, { scenario, response, throwError = false, baseline, extraFiles = {} }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tutor-exp-'));
@@ -100,7 +107,8 @@ function execute(context, { scenario, response, throwError = false, baseline, ex
       HARNESS_CONFIG: JSON.stringify({ argv, resultsRoot: dir, response, throwError, statsPath }),
     },
   });
-  const resultPath = path.join(dir, `${scenario}.json`);
+  const resultName = scenario === 'T04' ? `${scenario}-${TUTOR_CORRECTION_PROMPT_VERSION}.json` : `${scenario}.json`;
+  const resultPath = path.join(dir, resultName);
   return {
     dir,
     child,
@@ -111,6 +119,12 @@ function execute(context, { scenario, response, throwError = false, baseline, ex
 }
 
 const baselineOf = (output, scenario = 'T01') => ({ scenario, status: 'COMPLETED', fixtureSha256: fixtureHash, output });
+const sortCandidateOptions = ({ questions, ...candidate }) => ({
+  ...candidate,
+  questions: questions.map(question => ({
+    ...question, options: [...question.options].sort((a, b) => a.id.localeCompare(b.id)),
+  })),
+});
 
 // ---- Regression tests ----
 test('T01 with 1 question and 2 options keeps the JSON, ends FAILED and exits non-zero', (context) => {
@@ -119,7 +133,7 @@ test('T01 with 1 question and 2 options keeps the JSON, ends FAILED and exits no
   assert.notEqual(exitCode, 0);
   assert.equal(exitCode, runner.EXIT.FAILED);
   assert.equal(result.status, 'FAILED');
-  assert.deepEqual(result.output, response);
+  assert.deepEqual(sortCandidateOptions(result.output), response);
   assert.equal(result.structure.schemaAccepted, true);
   assert.equal(result.structure.configuredCountsMatch, false);
   assert.deepEqual(result.validation.counts.expected, { questionCount: 6, optionsPerQuestion: 4 });
@@ -141,7 +155,7 @@ test('T01 with exactly 6 questions and 4 options is COMPLETED with exit code 0',
 for (const [label, questions, options] of [['3 options', 6, 3], ['5 questions', 5, 4]]) {
   test(`T04 rejects a base with ${label} before invoking the provider`, (context) => {
     const { exitCode, result, stats } = execute(context, {
-      scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'B')]),
+      scenario: 'T04', response: correctionOutput([replacement('Q1', 'B')]),
       baseline: baselineOf(makeCandidate(questions, options)),
     });
     assert.equal(exitCode, runner.EXIT.FAILED);
@@ -155,61 +169,72 @@ for (const [label, questions, options] of [['3 options', 6, 3], ['5 questions', 
   });
 }
 
-test('T04 expecting Q1/B but receiving Q1/A is FAILED with exactTarget false', (context) => {
-  const response = correctionOutput([feedbackReplacement('Q1', 'A')]);
+test('T04 expecting Q1 rejects a complete replacement for Q2', (context) => {
+  const response = correctionOutput([replacement('Q2', 'B')]);
   const { exitCode, result } = execute(context, { scenario: 'T04', response, baseline: baselineOf(makeCandidate()) });
-  assert.notEqual(exitCode, 0);
+  assert.equal(exitCode, runner.EXIT.FAILED);
   assert.equal(result.status, 'FAILED');
   assert.equal(result.structure.schemaAccepted, true);
   assert.equal(result.structure.exactTarget, false);
   assert.deepEqual(result.output, response);
-  assert.deepEqual(result.controlledDefect && [result.controlledDefect.questionId, result.controlledDefect.optionId], ['Q1', 'B']);
-  assert.deepEqual(result.validation.target.expected, ['FEEDBACK:Q1/B']);
-  assert.deepEqual(result.validation.target.missing, ['FEEDBACK:Q1/B']);
-  assert.deepEqual(result.validation.target.extra, ['FEEDBACK:Q1/A']);
+  assert.deepEqual([result.controlledDefect.questionId, result.controlledDefect.optionId], ['Q1', 'B']);
+  assert.deepEqual(result.validation.target.expected, ['Q1']);
+  assert.deepEqual(result.validation.target.missing, ['Q1']);
+  assert.deepEqual(result.validation.target.extra, ['Q2']);
   assert.ok(result.failure.reasons.includes('INEXACT_TARGET'));
   assert.ok(result.reproduction.baselineSha256);
 });
 
-test('T04 receiving exactly the authorized replacement with a valid base is COMPLETED', (context) => {
-  const { exitCode, result } = execute(context, {
-    scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'B')]), baseline: baselineOf(makeCandidate()),
+test('T04 accepts the authorized question with the injected feedback replaced', (context) => {
+  const historical = JSON.stringify({ status: 'COMPLETED', promptVersion: 'TutorCorrectionPrompt-v2' });
+  const { exitCode, result, dir } = execute(context, {
+    scenario: 'T04', response: correctionOutput([replacement('Q1', 'B')]), baseline: baselineOf(makeCandidate()),
+    extraFiles: { 'T04.json': historical },
   });
   assert.equal(exitCode, 0);
   assert.equal(result.status, 'COMPLETED');
   assert.equal(result.structure.exactTarget, true);
   assert.equal(result.structure.configuredCountsMatch, true);
   assert.equal(result.failure, null);
+  assert.equal(fs.readFileSync(path.join(dir, 'T04.json'), 'utf8'), historical);
 });
 
-test('the authorized target belongs to each fixture: with correct option B the target is Q1/A', (context) => {
-  const baseline = baselineOf(makeCandidate(6, 4, 'B'));
-  const ok = execute(context, { scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'A')]), baseline });
+test('T04 uses each fixture to identify the affected distractor within the question', (context) => {
+  const candidate = makeCandidate(6, 4, 'B');
+  const baseline = baselineOf(candidate);
+  const ok = execute(context, { scenario: 'T04', response: correctionOutput([replacement('Q1', 'A', candidate)]), baseline });
   assert.equal(ok.exitCode, 0);
-  assert.equal(ok.result.status, 'COMPLETED');
-  const wrong = execute(context, { scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'B')]), baseline });
+  assert.deepEqual([ok.result.controlledDefect.questionId, ok.result.controlledDefect.optionId], ['Q1', 'A']);
+  const notFixed = replacement('Q1', 'C', candidate);
+  notFixed.options[0].feedback = candidate.questions[0].options[1].text;
+  const wrong = execute(context, { scenario: 'T04', response: correctionOutput([notFixed]), baseline });
   assert.equal(wrong.result.status, 'FAILED');
-  assert.equal(wrong.result.structure.exactTarget, false);
+  assert.equal(wrong.result.structure.exactTarget, true);
+  assert.deepEqual(wrong.result.failure.reasons, ['CONTROLLED_FEEDBACK_NOT_REPLACED']);
 });
 
 test('a Zod-valid response that breaks an experimental assertion is never COMPLETED', (context) => {
   const uneven = makeCandidate();
   uneven.questions[2].options.pop();
+  const first = replacement('Q1', 'B');
   const cases = [
     { scenario: 'T01', response: uneven },
-    { scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'B'), feedbackReplacement('Q1', 'B')]) },
-    { scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'B'), feedbackReplacement('Q2', 'B')]) },
-    { scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'B')], [makeCandidate(1, 4).questions[0]]) },
-    { scenario: 'T04', response: correctionOutput([feedbackReplacement('Q2', 'B')]) },
-    { scenario: 'T04', response: correctionOutput([], [makeCandidate(1, 4).questions[0]]) },
-    { scenario: 'T04', response: correctionOutput([feedbackReplacement('Q1', 'B')], [makeCandidate(1, 3).questions[0]]) },
+    { scenario: 'T04', response: correctionOutput([first, first]) },
+    { scenario: 'T04', response: correctionOutput([first, replacement('Q2', 'B')]) },
+    { scenario: 'T04', response: correctionOutput([replacement('Q2', 'B')]) },
+    { scenario: 'T04', response: correctionOutput([]) },
+    { scenario: 'T04', response: correctionOutput([replacement('Q1', 'B', makeCandidate(1, 3))]) },
   ];
   for (const item of cases) {
     const { exitCode, result } = execute(context, { ...item, baseline: item.scenario === 'T04' ? baselineOf(makeCandidate()) : undefined });
     assert.equal(result.structure.schemaAccepted, true, JSON.stringify(item.response).slice(0, 80));
     assert.equal(result.status, 'FAILED', JSON.stringify(item.response).slice(0, 120));
     assert.equal(exitCode, runner.EXIT.FAILED);
-    assert.deepEqual(result.output, item.response);
+    if (item.scenario === 'T01') {
+      assert.deepEqual(sortCandidateOptions(result.output), item.response);
+    } else {
+      assert.deepEqual(result.output, item.response);
+    }
   }
 });
 
@@ -237,36 +262,27 @@ test('existing evidence is never overwritten', (context) => {
   assert.equal(stats.createTutorCalls, 0);
 });
 
-test('validateExactTarget derives the verdict from the authorized targets only', () => {
-  const target = [{ scope: 'FEEDBACK', questionId: 'Q1', optionId: 'B' }];
-  assert.equal(runner.validateExactTarget(correctionOutput([feedbackReplacement('Q1', 'B')]), target).exactTarget, true);
-  const wrong = runner.validateExactTarget(correctionOutput([feedbackReplacement('Q1', 'A')]), target);
-  assert.deepEqual([wrong.exactTarget, wrong.missing, wrong.extra], [false, ['FEEDBACK:Q1/B'], ['FEEDBACK:Q1/A']]);
-  const dup = runner.validateExactTarget(correctionOutput([feedbackReplacement('Q1', 'B'), feedbackReplacement('Q1', 'B')]), target);
-  assert.deepEqual([dup.exactTarget, dup.duplicates], [false, ['FEEDBACK:Q1/B']]);
-  const question = [{ scope: 'QUESTION', questionId: 'Q3' }];
-  const replaced = { feedbackReplacements: [], questionReplacements: [{ id: 'Q3', options: [] }] };
-  assert.equal(runner.validateExactTarget(replaced, question).exactTarget, true);
+test('validateExactTarget rejects missing, additional and duplicate question IDs', () => {
+  const first = replacement('Q1', 'B');
+  const second = replacement('Q2', 'B');
+  assert.equal(runner.validateExactTarget(correctionOutput([first]), ['Q1']).exactTarget, true);
+  const wrong = runner.validateExactTarget(correctionOutput([second]), ['Q1']);
+  assert.deepEqual([wrong.exactTarget, wrong.missing, wrong.extra], [false, ['Q1'], ['Q2']]);
+  const dup = runner.validateExactTarget(correctionOutput([first, first]), ['Q1']);
+  assert.deepEqual([dup.exactTarget, dup.duplicates], [false, ['Q1']]);
 });
 
-test('T04 rejects slash collision between questionId and optionId: ("Q/1", "B") vs ("Q", "1/B")', (context) => {
+test('T04 compares the question ID exactly, including embedded slashes', (context) => {
   const candidate = makeCandidate();
   candidate.questions[0].id = 'Q/1';
-  const baseline = baselineOf(candidate);
-  const response = correctionOutput([feedbackReplacement('Q', '1/B')]);
-
-  const direct = runner.validateExactTarget(response, [{ scope: 'FEEDBACK', questionId: 'Q/1', optionId: 'B' }]);
-  assert.equal(direct.exactTarget, false);
-  assert.equal(direct.missing.length, 1);
-  assert.equal(direct.extra.length, 1);
-
-  const { exitCode, result } = execute(context, { scenario: 'T04', response, baseline });
+  const response = correctionOutput([replacement('Q1', 'B')]);
+  const { exitCode, result } = execute(context, { scenario: 'T04', response, baseline: baselineOf(candidate) });
   assert.equal(exitCode, runner.EXIT.FAILED);
   assert.equal(result.status, 'FAILED');
   assert.equal(result.structure.schemaAccepted, true);
-  assert.equal(result.structure.exactTarget, false);
-  assert.deepEqual(result.authorizedTargets, [{ scope: 'FEEDBACK', questionId: 'Q/1', optionId: 'B' }]);
-  assert.deepEqual(result.output, response);
+  assert.deepEqual(result.authorizedQuestionIds, ['Q/1']);
+  assert.deepEqual(result.validation.target.missing, ['Q/1']);
+  assert.deepEqual(result.validation.target.extra, ['Q1']);
   assert.ok(result.failure.reasons.includes('INEXACT_TARGET'));
 });
 

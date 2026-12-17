@@ -1,0 +1,10 @@
+node_modules/
+evidencias/
+resultados/
+informe/
+playwright-report/
+respaldo/
+
+/allure-results/
+/historial/
+/allure-report/
