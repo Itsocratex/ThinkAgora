@@ -66,7 +66,11 @@ test('CP09 · D1-R3, D2-R1 · CA-02.1 y CA-02.2 · Primera y última tarjeta del
 });
 
 test('CP10 · D2-R3 · CA-02.2 · Cambiar de tema mientras se prepara la sesión', { tag: '@88' }, async ({ page }, info) => {
-  const inicial = DESTINO === 'Variables' ? 'Condicionales' : 'Variables';
+  // Contra el backend real solo «Variables» llega a preparar una sesión: con otro tema responde de inmediato con un
+  // error («La solicitud contiene datos inválidos») y nunca aparece la pantalla de preparación. Por eso, sin
+  // OTRO_TEMA, el tema que se cancela es Variables. Con datos simulados no hay esa restricción.
+  const sinSegundoTema = !!process.env.BASE_URL && !OTRO_TEMA;
+  const inicial = sinSegundoTema ? 'Variables' : DESTINO === 'Variables' ? 'Condicionales' : 'Variables';
   await test.step('Paso 1: pulsar «Cambiar tema» durante la preparación', async () => {
     await abrirSelector(page);
     await elegir(page, inicial);
@@ -81,6 +85,11 @@ test('CP10 · D2-R3 · CA-02.2 · Cambiar de tema mientras se prepara la sesión
     await captura(page, info, 'p1-regreso-al-selector');
   });
   await test.step('Paso 2: la última elección gobierna presentación y escenario', async () => {
+    if (sinSegundoTema) {
+      // Con un solo tema con recorrido no se puede distinguir cuál elección gobierna. No se abre otra sesión.
+      revisar(info, 'Paso 2 bloqueado: requiere un segundo tema con recorrido (indicarlo en OTRO_TEMA).');
+      return;
+    }
     await elegir(page, DESTINO);
     await iniciarSesion(page, 'CP10 nueva');
     await esperarPresentacion(page, DESTINO);
@@ -96,6 +105,8 @@ test('CP10 · D2-R3 · CA-02.2 · Cambiar de tema mientras se prepara la sesión
 });
 
 test('CP11 · D2-R3 · CA-02.2 y CA-03.1 · Regresar desde la sesión lista o el escenario', { tag: '@89' }, async ({ page }, info) => {
+  // Abre 4 sesiones seguidas y cada preparación tarda cerca de 75 s: 300 s no alcanzan.
+  test.setTimeout(600_000);
   await test.step('Paso 1: «Cambiar tema» con la sesión lista', async () => {
     await abrirSelector(page);
     await elegir(page, 'Variables');
