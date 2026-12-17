@@ -1,12 +1,32 @@
+locals {
+  llm_parameters = {
+    for env in keys(local.cidrs) : env => {
+      for key in [
+        "ANTHROPIC_API_KEY", "LLM_EXECUTION_MAX_TOKENS", "LLM_EXECUTION_TIMEOUT_MS",
+        "LLM_TUTOR_MODEL", "LLM_TUTOR_MAX_OUTPUT_TOKENS", "LLM_TUTOR_TIMEOUT_MS",
+        "LLM_EVALUATOR_MODEL", "LLM_EVALUATOR_MAX_OUTPUT_TOKENS", "LLM_EVALUATOR_TIMEOUT_MS"
+      ] : key => "arn:aws:ssm:${var.region}:${local.account}:parameter/thinkagora/llm/${env}/${key}"
+    }
+  }
+}
+
 resource "aws_ecs_cluster" "app" {
   for_each = local.environments
   name     = local.services[each.key]
 }
 
+variable "release_ref" {
+  description = "SHA e identificador de ejecución para localizar los streams de una entrega."
+  type        = string
+  default     = "manual"
+}
+
+# El estado shared conserva los eventos después de destruir QA y PROD.
 resource "aws_cloudwatch_log_group" "app" {
-  for_each          = local.environments
+  for_each          = local.shared_envs
   name              = "/ecs/${local.services[each.key]}"
   retention_in_days = 14
+  tags              = { Environment = each.key }
 }
 
 resource "aws_iam_role" "task" {
@@ -62,7 +82,7 @@ resource "aws_iam_role_policy" "tunnel_token" {
     Statement = [{
       Effect   = "Allow"
       Action   = "ssm:GetParameters"
-      Resource = local.tunnel_parameters[each.key]
+      Resource = concat([local.tunnel_parameters[each.key]], values(local.llm_parameters[each.key]))
     }]
   })
 }
@@ -80,14 +100,14 @@ resource "aws_ecs_task_definition" "app" {
   container_definitions = jsonencode([
     for component in setunion(local.components, toset(["cloudflared"])) : merge({
       name      = component
-      image     = component == "cloudflared" ? "cloudflare/cloudflared:2026.11.2" : var.release_images[component]
+      image     = component == "cloudflared" ? "cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6" : var.release_images[component]
       essential = true
       logConfiguration = {
         logDriver = "awslogs"
         options = {
-          awslogs-group         = aws_cloudwatch_log_group.app[each.key].name
+          awslogs-group         = "/ecs/${local.services[each.key]}"
           awslogs-region        = var.region
-          awslogs-stream-prefix = component
+          awslogs-stream-prefix = "${var.release_ref}/${component}"
         }
       }
       }, component == "frontend" ? {
@@ -101,10 +121,10 @@ resource "aws_ecs_task_definition" "app" {
         { name = "SMOKE_BUCKET", value = aws_s3_bucket.files[each.key].id },
         { name = "N8N_WEBHOOK_URL", value = "http://127.0.0.1:5678/webhook/thinkagora-ping" }
       ]
-      secrets = [
+      secrets = concat([
         { name = "PGUSER", valueFrom = "${aws_db_instance.app[each.key].master_user_secret[0].secret_arn}:username::" },
         { name = "PGPASSWORD", valueFrom = "${aws_db_instance.app[each.key].master_user_secret[0].secret_arn}:password::" }
-      ]
+      ], [for key, arn in local.llm_parameters[each.key] : { name = key, valueFrom = arn }])
       healthCheck = {
         command     = ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/integration').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
         interval    = 15

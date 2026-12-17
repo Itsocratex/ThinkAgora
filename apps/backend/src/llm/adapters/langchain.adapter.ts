@@ -3,7 +3,7 @@ import { ChatAnthropic } from '@langchain/anthropic';
 import { isAIMessage } from '@langchain/core/messages';
 import { AsyncLocalStorageProviderSingleton } from '@langchain/core/singletons';
 import { z } from 'zod';
-import { LlmConfig } from '../config/llm.config';
+import { LlmConfig, OPENROUTER_MODEL } from '../config/llm.config';
 import { knownFinishReason } from '../llm-diagnostics';
 import type { LlmProvider, LlmProviderResponse, LlmRequest } from '../interfaces/llm-provider';
 import { LlmError, normalizeLlmError } from '../llm-error';
@@ -37,6 +37,9 @@ export class LangChainAdapter implements LlmProvider {
     if (schema.type !== 'object') throw new LlmError('INVALID_SCHEMA');
     this.ensureTracingDisabled();
     const apiKey = this.config.anthropicKey();
+    const openRouter = options.model === OPENROUTER_MODEL;
+    // Both modes use the same ECS secret slot. Never forward a key to the other service.
+    if (openRouter !== apiKey.startsWith('sk-or-')) throw new LlmError('CONFIGURATION');
     let validHttpJson: boolean | undefined;
 
     try {
@@ -48,9 +51,20 @@ export class LangChainAdapter implements LlmProvider {
         clientOptions: {
           maxRetries: 0,
           timeout: options.timeoutMs,
-          baseURL: 'https://api.anthropic.com',
-          fetch: diagnostics && inspectHttp ? async (input, init) => {
+          baseURL: openRouter ? 'https://openrouter.ai/api' : 'https://api.anthropic.com',
+          fetch: async (input, init) => {
+            if (openRouter) {
+              const url = new URL(input instanceof Request ? input.url : String(input));
+              if (url.origin !== 'https://openrouter.ai' || url.pathname !== '/api/v1/messages') {
+                throw new LlmError('CONFIGURATION');
+              }
+              const headers = new Headers(init?.headers);
+              headers.delete('x-api-key');
+              headers.set('Authorization', 'Bearer ' + apiKey);
+              init = { ...init, headers, redirect: 'error' };
+            }
             const response = await globalThis.fetch(input, init);
+            if (!diagnostics || !inspectHttp) return response;
             const requestId = response.headers.get('request-id');
             diagnostics.http = { status: response.status, requestId: /^req_[a-zA-Z0-9_-]{1,120}$/.test(requestId ?? '') ? requestId : null };
             if (response.ok) {
@@ -62,7 +76,7 @@ export class LangChainAdapter implements LlmProvider {
               }
             }
             return response;
-          } : undefined,
+          },
         },
       });
       const requestMessages = request.messages.map(({ role, content }) => ({ role, content }));

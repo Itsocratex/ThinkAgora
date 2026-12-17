@@ -6,31 +6,174 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run test:ci
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: backend
+          path: |
+            apps/backend/reports
+            apps/backend/allure-results
+          if-no-files-found: error
+
+      - if: always()
+        run: npm ci --prefix ../../qa
+      - if: always()
+        uses: ./.github/actions/report
+        with:
+          serie: pr-${{ github.event.number }}-backend
+          results: ../apps/backend/allure-results
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/frontend
+        shell: bash
+    env:
+      NEXT_PUBLIC_USE_MOCKS: 'false'
+      NEXT_PUBLIC_API_URL: /api
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        id: install
+      - run: npm run lint 2>&1 | tee lint.log
+        id: lint
+      - if: always() && steps.install.outcome == 'success'
+        run: npm run build 2>&1 | tee build.log
+        id: build
+      - if: always()
+        run: echo "ESLint ${{ steps.lint.outcome }} · Next.js ${{ steps.build.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+      - if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: frontend
+          path: apps/frontend/*.log
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [simulado, integracion, ensayo]
+    env:
+      MODO_CI: ${{ matrix.mode }}
+      DESPLIEGUE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --prefix apps/frontend
+      - if: matrix.mode != 'simulado'
+        env:
+          NEXT_PUBLIC_API_URL: /api
+          NEXT_PUBLIC_USE_MOCKS: 'false'
+        run: |
+          npm ci --prefix apps/backend
+          npm run build --prefix apps/backend
+          npm run build --prefix apps/frontend
+      - run: npm ci
+        working-directory: qa
+      - run: npx playwright install --with-deps chromium --only-shell
+        working-directory: qa
+      - name: Playwright
+        working-directory: qa
+        run: |
+          case "$MODO_CI" in
+            integracion)
+              BASE_URL=http://127.0.0.1:3100 npm test
+              ;;
+            ensayo)
+              export CORRIDA="ensayo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+              # Datos ficticios. Ejercita el contador y la recuperación de red a través de Next.js.
+              MODO_CI=qa BASE_URL=http://127.0.0.1:3100 ESPERA_GENERACION_MS=30000 \
+                CF_ACCESS_CLIENT_ID=local CF_ACCESS_CLIENT_SECRET=local \
+                npm test -- recorrido.spec.ts --workers=1 --retries=0
+              node validar-qa.mjs
+              ;;
+            simulado) npm test ;;
+            *) exit 1 ;;
+          esac
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: browser-${{ matrix.mode }}
+          if-no-files-found: error
+          path: |
+            qa/resultados/junit.xml
+            qa/informe
+            qa/allure-results
+            qa/evidencias
+
+      - if: always()
+        uses: ./.github/actions/report
+        with:
+          serie: pr-${{ github.event.number }}-${{ matrix.mode }}
+          results: allure-results
+
   pr-checks:
     name: Validate PR
+    if: always()
+    needs: [infra, backend, frontend, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every validation
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
+
+  infra:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
+          terraform_version: '1.17.2'
           terraform_wrapper: false
       - name: Validate code and Terraform
         run: |
+          bash -n scripts/verified-release.sh
+          bash scripts/tests/release.sh
           bash -n scripts/aws-environment.sh
           bash -n scripts/deploy-aws-release.sh
           bash -n scripts/publish-aws-release.sh
           node --check apps/backend/server.mjs
           node --check apps/backend/aws-smoke.mjs
           docker compose -f compose.smoke.yml config --quiet
-          terraform -chdir=infra/aws fmt -check
+          terraform -chdir=infra/aws fmt -check -recursive
           terraform -chdir=infra/aws init -backend=false -input=false -lockfile=readonly
           terraform -chdir=infra/aws validate
+          terraform -chdir=infra/aws test
       - name: Build and test the local stack
         run: |
           docker compose -f compose.smoke.yml up --build -d --wait --wait-timeout 180
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/version.json | jq -e '.version == "local"'
+          curl -fsS http://127.0.0.1:8080/api/subjects | jq -e '.subjects | length > 0'
           curl --fail --silent --show-error --retry 5 --retry-connrefused --max-time 10 \
             http://127.0.0.1:8080/api/n8n-ping |
             jq -e '.status == "ok" and .upstream == "n8n" and (.probe | type == "string" and length > 0)'

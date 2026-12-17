@@ -2,3 +2,7 @@
 node_modules
 dist
 .env*
+
+.artifacts
+reports
+allure-results
