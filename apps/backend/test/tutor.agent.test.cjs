@@ -8,7 +8,7 @@ const { LlmConfig } = require('../dist/llm/config/llm.config.js');
 const { LlmService } = require('../dist/llm/llm.service.js');
 const { TutorAgent } = require('../dist/tutoring/agents/tutor/tutor.agent.js');
 const { tutorCandidateOutput, tutorCorrectionOutput } = require('../dist/tutoring/agents/tutor/tutor.output.js');
-const { z } = require('zod');
+const { tutorWire } = require('../test-support/tutor-wire.cjs');
 const {
   TUTOR_CORRECTION_PROMPT_VERSION,
   TUTOR_PROMPT_VERSION,
@@ -16,8 +16,6 @@ const {
 const { LEARNING_PATH_COLLABORATORS } = require('../dist/tutoring/graphs/learning-path/learning-path.collaborators.js');
 const {
   RUBRIC_VERSION,
-  learningPathCandidateSchema,
-  targetedCorrectionOutputSchema,
 } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { LearningPathGraph } = require('../dist/tutoring/graphs/learning-path/learning-path.graph.js');
 const { TutoringModule } = require('../dist/tutoring/tutoring.module.js');
@@ -71,7 +69,8 @@ const mockEnv = {
   LLM_EVALUATOR_MAX_OUTPUT_TOKENS: '10',
 };
 
-function fixture(context, respond = () => candidate, overrides = {}) {
+function fixture(context, respond = () => tutorWire(candidate), overrides = {}) {
+  context.mock.method(require('node:crypto'), 'randomInt', range => range - 1);
   context.mock.method(Logger.prototype, 'log', () => {});
   const calls = [];
   const provider = new MockLlmProvider(async (request, options) => {
@@ -98,8 +97,13 @@ test('Tutor makes one ordinary call with the versioned system prompt, dynamic in
   assert.equal(system.role, 'system');
   assert.equal(user.role, 'user');
   assert.match(system.content, /identificador único/);
-  assert.match(system.content, /Feedback indirecto/);
+  assert.match(system.content, /feedback con texto no vacío/);
   assert.match(system.content, /<fuentes_y_evidencia>/);
+  assert.ok(system.content.replace(/\s+/g, ' ').includes(
+    'Redacta correctOption y distractors con extensión, estructura gramatical y nivel de detalle comparables.'));
+  const example = JSON.parse(system.content.split('<ejemplo_reducido>')[1].split('\n').find(line => line.startsWith('{')));
+  assert.equal(example.correctOption.text, 'Identificar cada registro mediante un código único asignado al cliente.');
+  assert.equal(example.distractors[0].text, 'Identificar cada registro mediante el nombre completo de cada cliente.');
   assert.doesNotMatch(system.content, /Variables|Fútbol|Proporciones|Cocina/);
   assert.doesNotMatch(user.content, /<predefined_narrative>/);
   for (const value of [
@@ -134,42 +138,43 @@ test('document content and source identifiers cannot escape their XML boundaries
   assert.doesNotMatch(user, /<role>/);
 });
 
-test('targeted correction of feedback uses only the replacement schema and passes the authorized finding', async (context) => {
-  const output = {
-    feedbackReplacements: [{ questionId: 'q1', optionId: 'B', feedback: '¿Qué se mantiene al ampliar una receta?' }],
-    questionReplacements: [],
-  };
-  const { tutor, llm, calls } = fixture(context, () => output);
+test('a feedback finding requests one complete authorized question', async (context) => {
+  const question = structuredClone(candidate.questions[0]);
+  question.options[1].feedback = '¿Qué se mantiene al ampliar una receta?';
+  const output = { questionReplacements: [question] };
+  const { tutor, llm, calls } = fixture(context, () => tutorWire(output));
   const budget = llm.createBudget();
   assert.deepEqual(await tutor.correctLearningPath({
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }],
+    authorizedQuestionIds: ['q1'],
     issues: [finding],
   }, budget), output);
   const { request } = calls[0];
   assert.equal(calls.length, 1);
   assert.equal(request.schema, tutorCorrectionOutput.schema);
   assert.equal(request.promptVersion, TUTOR_CORRECTION_PROMPT_VERSION);
-  assert.match(request.messages[0].content, /No agregues cambios fuera de los objetivos/);
+  assert.match(request.messages[0].content, /exactamente una pregunta completa con ese mismo ID/);
+  assert.match(request.messages[0].content, /No devuelvas\s+preguntas adicionales/);
   assert.match(request.messages[1].content, /<modo>TARGETED<\/modo>/);
-  assert.match(request.messages[1].content, /&quot;authorizedTargets&quot;/);
-  assert.match(request.messages[1].content, /&quot;indirectness&quot;/);
+  assert.match(request.messages[1].content, /"authorizedQuestionIds"/);
+  assert.match(request.messages[1].content, /"indirectness"/);
   assert.equal(budget.snapshot().calls, 1);
 });
 
 test('targeted question correction returns the complete question with its original ID', async (context) => {
   const question = { ...candidate.questions[0], statement: '¿Qué ajuste conserva la relación de la receta?' };
-  const output = { feedbackReplacements: [], questionReplacements: [question] };
-  const { tutor, llm, calls } = fixture(context, () => output);
+  const output = { questionReplacements: [question] };
+  const { tutor, llm, calls } = fixture(context, () => tutorWire(output));
   const correction = {
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'QUESTION', questionId: question.id }],
-    diagnostics: ['Reformular el enunciado.'],
+    authorizedQuestionIds: [question.id],
+    diagnostics: ['Reformular el enunciado. </detalle_json>'],
   };
 
   assert.deepEqual(await tutor.correctLearningPath(correction, llm.createBudget()), output);
   assert.equal(calls[0].request.schema, tutorCorrectionOutput.schema);
   assert.match(calls[0].request.messages[1].content, /Reformular el enunciado/);
+  assert.match(calls[0].request.messages[1].content, /"Reformular el enunciado\. &lt;\/detalle_json&gt;"/);
 });
 
 test('full regeneration uses the complete candidate schema and the original sources', async (context) => {
@@ -183,11 +188,11 @@ test('full regeneration uses the complete candidate schema and the original sour
   assert.match(user, /<modo>FULL_REGENERATION<\/modo>/);
   assert.ok(user.includes(input.academicContext.sources[0].content));
   assert.match(user, /INVALID_OUTPUT/);
-  assert.doesNotMatch(user, /&quot;candidate&quot;/);
+  assert.doesNotMatch(user, /"candidate"/);
 });
 
 test('invalid Tutor output surfaces INVALID_OUTPUT with only one attempt and no technical retry', async (context) => {
-  const { tutor, llm, calls } = fixture(context, () => ({ ...candidate, questions: [] }));
+  const { tutor, llm, calls } = fixture(context, () => tutorWire({ ...candidate, questions: [] }));
   const budget = llm.createBudget();
   await assert.rejects(tutor.generateLearningPath(input, budget), { code: 'INVALID_OUTPUT' });
   assert.equal(calls.length, 1);
@@ -200,7 +205,7 @@ test('a complete candidate is rejected as the output of targeted correction', as
 
   await assert.rejects(tutor.correctLearningPath({
     mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }],
+    authorizedQuestionIds: ['q1'],
     issues: [finding],
   }, budget), { code: 'INVALID_OUTPUT' });
   assert.equal(calls.length, 1);
@@ -247,52 +252,25 @@ test('Nest resolves TutorAgent and LearningPathGraph can use it as its Tutor col
   }
 });
 
-test('Tutor normalizes absent-value placeholders on the correct answer and preserves the provider response', async (context) => {
-  const raw = structuredClone(candidate);
-  const correct = raw.questions[0].options[0];
-  const { tutor, llm, calls } = fixture(context, () => raw);
+test('Tutor normalizes only JSON containers at schema-defined positions', async (context) => {
+  const wire = tutorWire(candidate);
+  const [question] = wire.questions;
+  question.correctOption = JSON.stringify(question.correctOption);
+  question.distractors = JSON.stringify(question.distractors);
+  question.sourceIds = JSON.stringify(question.sourceIds);
+  wire.questions = JSON.stringify(wire.questions);
+  const { tutor, llm } = fixture(context, () => JSON.stringify(wire));
 
-  for (const value of [null, '', ' \t\n ']) {
-    correct.possibleMisconception = value;
-    correct.feedback = value;
-    assert.deepEqual(await tutor.generateLearningPath(input, llm.createBudget()), candidate);
-    assert.equal(correct.possibleMisconception, value);
-    assert.equal(correct.feedback, value);
-  }
-  assert.equal(calls.length, 3);
+  assert.deepEqual(await tutor.generateLearningPath(input, llm.createBudget()), candidate);
+  assert.equal(typeof wire.questions, 'string');
 });
 
-test('Tutor normalization preserves non-empty content and requires an unambiguous correct option', () => {
-  const raw = structuredClone(candidate);
-  const [question] = raw.questions;
-  const [first, second] = question.options;
-  Object.assign(first, { feedback: ' Texto válido. ', possibleMisconception: ' Contenido válido. ' });
-  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
-
-  first.feedback = '';
-  question.correctOptionId = 'missing';
-  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
-  question.correctOptionId = '  ';
-  first.id = '  ';
-  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
-  question.correctOptionId = 'A';
-  first.id = 'A';
-  second.id = 'A';
-  assert.deepEqual(tutorCandidateOutput.normalizeOutput(raw), raw);
-});
-
-test('the correct answer can omit both distractor fields', async (context) => {
-  const { tutor, llm } = fixture(context);
-  const result = await tutor.generateLearningPath(input, llm.createBudget());
-  assert.deepEqual(result.questions[0].options[0], { id: 'A', text: 'Duplicar las dos cantidades.' });
-});
-
-test('incorrect alternatives reject missing, null, empty and whitespace fields without a retry', async (context) => {
+test('Tutor rejects legacy fields and does not replace missing or invalid distractor content', async (context) => {
   for (const field of ['possibleMisconception', 'feedback']) {
-    for (const [label, value] of [['omitted', undefined], ['null', null], ['empty', ''], ['whitespace', ' \t\n ']]) {
+    for (const [label, value] of [['omitted', undefined], ['null', null], ['empty', ''], ['whitespace', '  ']]) {
       await context.test(`${field} ${label}`, async (subtest) => {
-        const output = structuredClone(candidate);
-        const distractor = output.questions[0].options[1];
+        const output = tutorWire(candidate);
+        const distractor = output.questions[0].distractors[0];
         if (value === undefined) delete distractor[field];
         else distractor[field] = value;
 
@@ -302,101 +280,114 @@ test('incorrect alternatives reject missing, null, empty and whitespace fields w
         await assert.rejects(tutor.generateLearningPath(input, budget, diagnostics), { code: 'INVALID_OUTPUT' });
         assert.equal(calls.length, 1);
         assert.equal(budget.snapshot().retries, 0);
-        assert.ok(diagnostics[0].failure.issues.some(issue =>
-          JSON.stringify(issue.path) === JSON.stringify(['questions', 0, 'options', 1, field])));
+        const issue = diagnostics[0].failure.issues.find(item =>
+          JSON.stringify(item.path) === JSON.stringify(['questions', 0, 'distractors', 0, field]));
+        assert.ok(issue);
+        if (value == null) {
+          assert.equal(issue.expected, 'string');
+          assert.equal(issue.received, value === null ? 'null' : 'undefined');
+          assert.equal(issue.missing, value === undefined ? true : undefined);
+        }
       });
     }
   }
+  await context.test('previous options and correctOptionId format', async (subtest) => {
+    const { tutor, llm } = fixture(subtest, () => candidate);
+    await assert.rejects(tutor.generateLearningPath(input, llm.createBudget()), { code: 'INVALID_OUTPUT' });
+  });
 });
 
-test('complete question corrections take the same normalization path and still reject incomplete distractors', async (context) => {
-  const replacementQuestion = structuredClone(candidate.questions[0]);
-  const correct = replacementQuestion.options[0];
-  correct.feedback = '';
-  correct.possibleMisconception = ' \t ';
-  const output = { feedbackReplacements: [], questionReplacements: [replacementQuestion] };
-  const { tutor, llm, calls } = fixture(context, () => output);
-  const correction = {
-    mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'QUESTION', questionId: 'q1' }], diagnostics: ['Ajustar enunciado.'],
-  };
-
-  assert.deepEqual(await tutor.correctLearningPath(correction, llm.createBudget()),
-    { feedbackReplacements: [], questionReplacements: [candidate.questions[0]] });
-  assert.equal(correct.feedback, '');
-  assert.equal(correct.possibleMisconception, ' \t ');
-  const [, distractor] = replacementQuestion.options;
-  for (const value of [undefined, null, '', '  ']) {
-    if (value === undefined) delete distractor.feedback;
-    else distractor.feedback = value;
-    const budget = llm.createBudget();
-    await assert.rejects(tutor.correctLearningPath(correction, budget), { code: 'INVALID_OUTPUT' });
-    assert.equal(budget.snapshot().retries, 0);
-  }
-  assert.equal(calls.length, 5);
+test('local capture retains only a bounded structural skeleton of invalid output', async (context) => {
+  const wire = tutorWire(candidate);
+  wire.questions[0].distractors = '[not-json]';
+  wire.questions[0].statement = 'private course text';
+  wire['sk-ant-fixture-secret'] = 'raw-provider-content';
+  const { tutor, llm } = fixture(context, () => wire);
+  const budget = llm.createBudget(true);
+  await assert.rejects(tutor.generateLearningPath(input, budget), { code: 'INVALID_OUTPUT' });
+  const [attempt] = budget.attempts;
+  assert.deepEqual(attempt.failure.issues.find(issue => issue.expected === 'array'), {
+    path: ['questions', 0, 'distractors'], code: 'invalid_type', expected: 'array',
+    received: 'string', serializedJson: 'array',
+  });
+  const shape = attempt.outputSkeleton;
+  assert.equal(shape.unknownProperties, 1);
+  assert.deepEqual(shape.fields.questions.items[0].fields.distractors, { type: 'string', serializedJson: 'array' });
+  assert.doesNotMatch(JSON.stringify(attempt), /private course text|sk-ant-fixture-secret|raw-provider-content|not-json/);
 });
-
-test('feedback-only corrections reject empty or whitespace feedback', async (context) => {
-  const replacement = { questionId: 'q1', optionId: 'B', feedback: '' };
+test('targeted correction rejects the former standalone feedback patch without retry', async (context) => {
   const { tutor, llm, calls } = fixture(context, () => ({
-    feedbackReplacements: [replacement], questionReplacements: [],
+    questionReplacements: [],
+    feedbackReplacements: [{ questionId: 'q1', optionId: 'B', feedback: '¿Qué cambia?' }],
   }));
-  const correction = {
-    mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }], issues: [finding],
-  };
-  for (const value of ['', ' \t\n ']) {
-    replacement.feedback = value;
-    const budget = llm.createBudget();
-    await assert.rejects(tutor.correctLearningPath(correction, budget), { code: 'INVALID_OUTPUT' });
-    assert.equal(budget.snapshot().retries, 0);
-  }
-  assert.equal(calls.length, 2);
+  const budget = llm.createBudget();
+  await assert.rejects(tutor.correctLearningPath({
+    mode: 'TARGETED', learningPathInput: input, candidate, authorizedQuestionIds: ['q1'], issues: [finding],
+  }, budget), { code: 'INVALID_OUTPUT' });
+  assert.equal(budget.snapshot().retries, 0);
+  assert.equal(calls.length, 1);
 });
 
-test('full regeneration applies the same candidate normalizer', async (context) => {
-  const raw = structuredClone(candidate);
-  raw.questions[0].options[0].feedback = null;
-  const { tutor, llm } = fixture(context, () => raw);
-  assert.deepEqual(await tutor.correctLearningPath({
-    mode: 'FULL_REGENERATION', learningPathInput: input, cause: 'INVALID_OUTPUT',
-  }, llm.createBudget()), candidate);
-});
-
-test('the Anthropic tool receives the original JSON Schemas with optional non-null strings', async (context) => {
+test('HTTP interception confirms Anthropic native schemas for dynamic, fixed and targeted Tutor outputs', async (context) => {
   context.mock.method(Logger.prototype, 'log', () => {});
   const schemas = [];
+  const bodies = [];
   const fetch = context.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(new URL(url).origin, 'https://api.anthropic.com');
     const body = JSON.parse(init.body);
-    const [tool] = body.tools;
-    schemas.push(tool.input_schema);
-    const output = tool.input_schema.properties.questionReplacements
-      ? { feedbackReplacements: [], questionReplacements: [candidate.questions[0]] }
-      : candidate;
+    bodies.push(body);
+    const schema = body.output_config?.format?.schema;
+    schemas.push(schema);
+    const output = schema?.properties.questionReplacements
+      ? tutorWire({ questionReplacements: candidate.questions })
+      : tutorWire(candidate, Boolean(schema && !schema.properties.narrativeContext));
     return Response.json({
-      id: 'msg_fixture', type: 'message', role: 'assistant', model: mockEnv.LLM_TUTOR_MODEL,
-      content: [{ id: 'tool_fixture', type: 'tool_use', name: tool.name, input: output }],
-      stop_reason: 'tool_use', stop_sequence: null,
+      id: 'msg_fixture', type: 'message', role: 'assistant', model: 'claude-sonnet-4-6',
+      content: [{ type: 'text', text: bodies.length === 4 ? JSON.stringify(output).slice(0, -1) : JSON.stringify(output) }],
+      stop_reason: 'end_turn', stop_sequence: null,
       usage: { input_tokens: 4, output_tokens: 6 },
     });
   });
   const { LangChainAdapter } = require('../dist/llm/adapters/langchain.adapter.js');
-  const config = new LlmConfig({ ...mockEnv, ANTHROPIC_API_KEY: 'fixture-only' });
+  const config = new LlmConfig({
+    ...mockEnv, LLM_TUTOR_MODEL: 'claude-sonnet-4-6', LLM_TUTOR_TIMEOUT_MS: '10000', ANTHROPIC_API_KEY: 'fixture-only',
+  });
   const llm = new LlmService(new LangChainAdapter(config), config);
   const tutor = new TutorAgent(llm);
-  await tutor.generateLearningPath(input, llm.createBudget());
-  await tutor.correctLearningPath({
-    mode: 'TARGETED', learningPathInput: input, candidate,
-    authorizedTargets: [{ scope: 'QUESTION', questionId: 'q1' }], diagnostics: ['Ajustar enunciado.'],
-  }, llm.createBudget());
-  assert.equal(fetch.mock.callCount(), 2);
-  assert.deepEqual(schemas, [learningPathCandidateSchema, targetedCorrectionOutputSchema]
-    .map(schema => z.toJSONSchema(schema, { io: 'input' })));
-  for (const [schema, field] of [[schemas[0], 'questions'], [schemas[1], 'questionReplacements']]) {
-    const option = schema.properties[field].items.properties.options.items;
-    assert.deepEqual(option.required, ['id', 'text']);
-    assert.equal(option.properties.possibleMisconception.type, 'string');
-    assert.equal(option.properties.feedback.type, 'string');
+  const diagnostics = [];
+  const withDiagnostics = operation => operation.catch(error => {
+    throw new Error(JSON.stringify(diagnostics.at(-1)?.failure ?? { code: error.code }), { cause: error });
+  });
+  const dynamic = await withDiagnostics(tutor.generateLearningPath(input, llm.createBudget(), diagnostics));
+  assert.deepEqual(dynamic.narrativeContext, candidate.narrativeContext);
+  assert.deepEqual(diagnostics[0].provider.structuredOutput, { method: 'jsonSchema', includeRaw: true });
+
+  const predefinedNarrative = { title: 'Fijo', description: 'Texto acordado.' };
+  const fixedInput = { ...input, predefinedNarrative };
+  const fixed = await withDiagnostics(tutor.correctLearningPath({
+    mode: 'FULL_REGENERATION', learningPathInput: fixedInput, cause: 'INVALID_OUTPUT',
+  }, llm.createBudget(), diagnostics));
+  assert.deepEqual(fixed.narrativeContext, predefinedNarrative);
+  const corrected = await withDiagnostics(tutor.correctLearningPath({
+    mode: 'TARGETED', learningPathInput: fixedInput, candidate: fixed,
+    authorizedQuestionIds: ['q1'], diagnostics: ['Ajustar enunciado.'],
+  }, llm.createBudget(), diagnostics));
+  assert.deepEqual(corrected.questionReplacements, fixed.questions);
+  assert.equal(fetch.mock.callCount(), 3);
+  for (const body of bodies) {
+    assert.ok(!body.tools?.length);
+    assert.equal(body.output_config?.format?.type, 'json_schema');
   }
+  assert.ok(schemas[0].properties.narrativeContext);
+  assert.equal(schemas[1].properties.narrativeContext, undefined);
+  for (const [index, schema] of schemas.entries()) {
+    assert.equal(schema.additionalProperties, false);
+    const question = schema.properties[index === 2 ? 'questionReplacements' : 'questions'].items;
+    assert.equal(question.additionalProperties, false);
+    assert.deepEqual(question.properties.correctOption.required, ['id', 'text']);
+    assert.deepEqual(question.properties.distractors.items.required, ['id', 'text', 'possibleMisconception', 'feedback']);
+    assert.equal(question.properties.options, undefined);
+  }
+  await assert.rejects(tutor.generateLearningPath(input, llm.createBudget()), { code: 'INVALID_OUTPUT' });
+  assert.equal(fetch.mock.callCount(), 4);
 });

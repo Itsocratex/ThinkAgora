@@ -6,6 +6,7 @@ const { z } = require('zod');
 const { LlmConfig } = require('../dist/llm/config/llm.config.js');
 const { LlmService } = require('../dist/llm/llm.service.js');
 const { LangChainAdapter } = require('../dist/llm/adapters/langchain.adapter.js');
+const { sanitizeInvalidOutput } = require('../dist/llm/invalid-output-artifact.js');
 
 const apiKey = 'sk-ant-fixture-private';
 const model = 'claude-diagnostics-fixture';
@@ -31,6 +32,24 @@ function reply(content, stopReason = 'tool_use') {
 }
 
 const tool = value => [{ id: 'toolu_diagnostics', name: 'structured_response', type: 'tool_use', input: { answers: [{ value }] } }];
+
+test('experimental invalid capture bounds sanitized text and omits ambiguous fragments', () => {
+  const structuredRequest = { ...request, schema: z.strictObject({ reason: z.string() }) };
+  const longText = 'Hallazgo disponible. '.repeat(1600) + ' sk-ant-extra-secret-123456';
+  const result = sanitizeInvalidOutput(structuredRequest, { reason: longText, thinking: 'untrusted internal block' }, [], false);
+  assert.equal(result.format, 'json');
+  assert.equal(result.truncated, true);
+  assert.equal(result.omittedProperties, 1);
+  assert.match(result.content.reason, /^Hallazgo disponible/);
+  assert.ok(Buffer.byteLength(JSON.stringify(result.content)) <= 16 * 1024);
+  assert.doesNotMatch(JSON.stringify(result), /sk-ant|internal block/);
+  for (const value of ['{"headers":{"Authorization":"secret"}', '{"reason":"Hallazgo"} texto posterior']) {
+    const record = sanitizeInvalidOutput(structuredRequest, value, [], false);
+    assert.equal(record.format, 'omitted');
+    assert.equal(record.omissionReason, 'UNRECOGNIZED_TEXT');
+    assert.equal(record.content, undefined);
+  }
+});
 
 function setup(context, respond, timeoutMs = 800) {
   const config = new LlmConfig({

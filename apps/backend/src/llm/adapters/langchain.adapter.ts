@@ -22,7 +22,9 @@ export class LangChainAdapter implements LlmProvider {
     options: Parameters<LlmProvider['generateStructured']>[1],
   ): Promise<LlmProviderResponse> {
     const { diagnostics, inspectHttp } = options;
-    const mechanism = LangChainAdapter.structuredOutput;
+    const mechanism = request.structuredOutput === 'native'
+      ? { method: 'jsonSchema', includeRaw: true } as const
+      : LangChainAdapter.structuredOutput;
     if (diagnostics) diagnostics.structuredOutput = mechanism;
 
     let schema: Record<string, unknown>;
@@ -81,18 +83,32 @@ export class LangChainAdapter implements LlmProvider {
       const { raw, parsed } = await AsyncLocalStorageProviderSingleton.runWithConfig(
         { callbacks: [] },
         () => model.withStructuredOutput(schema, {
-          name: mechanism.toolName, method: mechanism.method, includeRaw: mechanism.includeRaw,
+          ...(mechanism.method === 'functionCalling' ? { name: mechanism.toolName } : {}),
+          method: mechanism.method, includeRaw: mechanism.includeRaw,
         })
           .invoke(requestMessages, { signal: options.signal, callbacks: [] }),
       );
       const usage = isAIMessage(raw) ? raw.usage_metadata : undefined;
       const metadata = raw.response_metadata as { model?: unknown; stop_reason?: string };
+      let output: unknown = parsed;
+      let nativeParsingFailed = false;
+      if (mechanism.method === 'jsonSchema' && isAIMessage(raw)) {
+        const text = typeof raw.content === 'string' ? raw.content
+          : raw.content.flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('');
+        // Read only native output text. LangChain's parser can repair incomplete JSON.
+        try { output = JSON.parse(text); } catch {
+          output = text || undefined;
+          nativeParsingFailed = true;
+        }
+      }
       if (diagnostics) {
         diagnostics.completion = {
           messageId: raw.id && /^msg_[a-zA-Z0-9_-]{1,120}$/.test(raw.id) ? raw.id : undefined,
           stopReason: knownFinishReason(metadata.stop_reason),
         };
-        if (parsed == null) {
+        if (nativeParsingFailed) {
+          diagnostics.parsingFailure = 'INVALID_STRUCTURED_JSON';
+        } else if (parsed == null && mechanism.method === 'functionCalling') {
           const toolCall = isAIMessage(raw) ? raw.tool_calls?.[0] : undefined;
           diagnostics.parsingFailure = toolCall ? 'PARSED_OUTPUT_MISSING' : 'NO_TOOL_CALL';
           if (isAIMessage(raw) && raw.invalid_tool_calls?.length) {
@@ -108,7 +124,7 @@ export class LangChainAdapter implements LlmProvider {
         }
       }
       return {
-        output: parsed,
+        output,
         usage: usage && { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens },
         model: typeof metadata.model === 'string' ? metadata.model : options.model,
         finishReason: typeof metadata.stop_reason === 'string'

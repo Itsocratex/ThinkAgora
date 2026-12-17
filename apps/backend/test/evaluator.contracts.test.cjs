@@ -13,6 +13,7 @@ const {
 const {
   evaluationReportSchemaFor,
   findEvaluationReportViolations,
+  fullEvaluationScope,
   validateEvaluationReport,
 } = require('../dist/tutoring/validators/evaluation-report.validator.js');
 
@@ -110,48 +111,34 @@ function makeReport(firstQuestionId = 'q1') {
   return {
     rubricVersion: RUBRIC_VERSION,
     questionChecks: [
-      { questionId: firstQuestionId, criteria: questionCriteria() },
-      { questionId: 'q2', criteria: questionCriteria() },
+      { questionId: firstQuestionId, verdict: 1 },
+      { questionId: 'q2', verdict: 1 },
     ],
     feedbackChecks: [
-      { questionId: firstQuestionId, optionId: 'B', criteria: feedbackCriteria() },
-      { questionId: firstQuestionId, optionId: 'C', criteria: feedbackCriteria() },
-      { questionId: 'q2', optionId: 'B', criteria: feedbackCriteria() },
-      { questionId: 'q2', optionId: 'C', criteria: feedbackCriteria() },
-    ],
-    globalChecks: { coverage: 1, progression: 1, coherence: 1 },
+      { questionId: firstQuestionId, optionId: 'B', verdict: 1 },
+      { questionId: firstQuestionId, optionId: 'C', verdict: 1 },
+      { questionId: 'q2', optionId: 'B', verdict: 1 },
+      { questionId: 'q2', optionId: 'C', verdict: 1 },
+    ],    globalChecks: { coverage: 1, progression: 1, coherence: 1 },
     issues: [],
-    suggestions: ['Se puede variar la situación narrativa en la segunda pregunta.'],
+    formatVersion: 'EvaluationReport-v2',
+    scope: { mode: 'FULL', candidateRevision: 1, questionIds: [firstQuestionId, 'q2'] },
   };
 }
 
 test('evaluationResultSchema generates an explicit JSON Schema for non-strict tool_use', () => {
   const schema = z.toJSONSchema(evaluationResultSchema, { io: 'input' });
-  const refinedSchema = z.toJSONSchema(evaluationReportSchemaFor(makeCandidate()), { io: 'input' });
+  const refinedSchema = z.toJSONSchema(evaluationReportSchemaFor(makeCandidate(), fullEvaluationScope(makeCandidate())), { io: 'input' });
   assert.deepEqual(refinedSchema, schema);
   assert.equal(schema.type, 'object');
   assert.equal(schema.additionalProperties, false);
-  assert.equal(schema.properties.rubricVersion.const, 'D11.5-v1');
+  assert.equal(schema.properties.rubricVersion.const, 'D11.5-v2');
 
-  const questionCriteria = schema.properties.questionChecks.items.properties.criteria;
-  const feedbackCriteria = schema.properties.feedbackChecks.items.properties.criteria;
-  const globalCriteria = schema.properties.globalChecks;
-
-  for (const [block, keys] of [
-    [questionCriteria, QUESTION_CRITERIA],
-    [feedbackCriteria, FEEDBACK_CRITERIA],
-    [globalCriteria, GLOBAL_CRITERIA],
-  ]) {
-    assert.equal(block.type, 'object');
-    assert.equal(block.additionalProperties, false);
-    assert.equal(block.propertyNames, undefined);
-    assert.deepEqual(Object.keys(block.properties), [...keys]);
-    assert.deepEqual(block.required, [...keys]);
-    for (const key of keys) {
-      assert.deepEqual(block.properties[key], { type: 'number', enum: [0, 1] });
-    }
-  }
-
+  assert.equal(schema.properties.formatVersion.const, 'EvaluationReport-v2');
+  assert.equal(schema.properties.suggestions, undefined);
+  assert.deepEqual(schema.properties.questionChecks.items.required, ['questionId', 'verdict']);
+  assert.deepEqual(schema.properties.feedbackChecks.items.required, ['questionId', 'optionId', 'verdict']);
+  assert.deepEqual(schema.properties.globalChecks.required, [...GLOBAL_CRITERIA]);
   // Inspect issues and nested GLOBAL.targets (oneOf + minLength/minItems used under non-strict tool_use).
   const issueBranches = schema.properties.issues.items.oneOf;
   assert.equal(issueBranches.length, 3);
@@ -185,7 +172,7 @@ test('evaluationResultSchema rejects missing criteria, unknown criteria, non-bin
   assert.equal(evaluationResultSchema.safeParse(valid).success, true);
 
   const missingNarrative = makeReport();
-  delete missingNarrative.questionChecks[0].criteria.narrativeConsistency;
+  delete missingNarrative.questionChecks[0].verdict;
   assert.equal(evaluationResultSchema.safeParse(missingNarrative).success, false);
 
   const unknownCriterion = makeReport();
@@ -194,12 +181,12 @@ test('evaluationResultSchema rejects missing criteria, unknown criteria, non-bin
 
   for (const badValue of [-1, 0.5, 2, '1', true, null, undefined]) {
     const invalidValue = makeReport();
-    invalidValue.feedbackChecks[0].criteria.indirectness = badValue;
+    invalidValue.feedbackChecks[0].verdict = badValue;
     assert.equal(evaluationResultSchema.safeParse(invalidValue).success, false, String(badValue));
   }
 
   const wrongRubric = makeReport();
-  wrongRubric.rubricVersion = 'D11.5-v2';
+  wrongRubric.rubricVersion = 'D11.5-v1';
   assert.equal(evaluationResultSchema.safeParse(wrongRubric).success, false);
 
   const emptyInstruction = makeReport();
@@ -222,8 +209,8 @@ test('validateEvaluationReport accepts complete consistent reports with and with
   assert.equal(validateEvaluationReport(input, candidate, makeReport()), true);
 
   const withDefects = makeReport();
-  withDefects.questionChecks[0].criteria.narrativeConsistency = 0;
-  withDefects.feedbackChecks[1].criteria.diagnosticPrudence = 0;
+  withDefects.questionChecks[0].verdict = 0;
+  withDefects.feedbackChecks[1].verdict = 0;
   withDefects.globalChecks.progression = 0;
   withDefects.issues.push(
     {
@@ -241,7 +228,7 @@ test('validateEvaluationReport accepts complete consistent reports with and with
     },
   );
   assert.equal(validateEvaluationReport(input, candidate, withDefects), true);
-  assert.equal(evaluationReportSchemaFor(candidate).safeParse(withDefects).success, true);
+  assert.equal(evaluationReportSchemaFor(candidate, fullEvaluationScope(candidate)).safeParse(withDefects).success, true);
 });
 
 test('validateEvaluationReport rejects incomplete checks, duplicates, unknown IDs and correct-option feedback', () => {
@@ -265,10 +252,31 @@ test('validateEvaluationReport rejects incomplete checks, duplicates, unknown ID
   }
 });
 
-test('validateEvaluationReport enforces strict 1:1 zero-to-issue bijection and valid global targets', () => {
+test('compact local report must echo the revision and cover only the requested question and its distractors', () => {
+  const candidate = makeCandidate();
+  const scope = { mode: 'LOCAL', candidateRevision: 2, questionIds: ['q2'] };
+  const report = makeReport();
+  report.scope = structuredClone(scope);
+  report.questionChecks.shift();
+  report.feedbackChecks = report.feedbackChecks.filter(check => check.questionId === 'q2');
+  assert.equal(validateEvaluationReport(input, candidate, report, scope), true);
+  for (const mutate of [
+    copy => { copy.scope.candidateRevision = 1; },
+    copy => { copy.scope.questionIds.push('q2'); },
+    copy => { copy.feedbackChecks.pop(); },
+    copy => { copy.questionChecks.push({ questionId: 'q1', verdict: 1 }); },
+    copy => { copy.suggestions = []; },
+  ]) {
+    const copy = structuredClone(report);
+    mutate(copy);
+    assert.equal(validateEvaluationReport(input, candidate, copy, scope), false);
+  }
+});
+
+test('validateEvaluationReport enforces agreement between verdicts and findings and valid global targets', () => {
   const candidate = makeCandidate();
   const cases = [
-    ['zero without issue', (r) => { r.questionChecks[0].criteria.clarity = 0; }],
+    ['zero without issue', (r) => { r.questionChecks[0].verdict = 0; }],
     ['issue for passing criterion', (r) => {
       r.issues.push({
         scope: 'QUESTION', questionId: 'q1', criterion: 'clarity',
@@ -276,7 +284,7 @@ test('validateEvaluationReport enforces strict 1:1 zero-to-issue bijection and v
       });
     }],
     ['duplicate issue', (r) => {
-      r.feedbackChecks[0].criteria.indirectness = 0;
+      r.feedbackChecks[0].verdict = 0;
       const issue = {
         scope: 'FEEDBACK', questionId: 'q1', optionId: 'B', criterion: 'indirectness',
         reason: 'Revela respuesta.', correctionInstruction: 'Hacer pregunta indirecta.',
@@ -326,17 +334,15 @@ test('validateEvaluationReport enforces strict 1:1 zero-to-issue bijection and v
     const report = makeReport();
     mutate(report);
     assert.equal(validateEvaluationReport(input, candidate, report), false, label);
-    assert.equal(evaluationReportSchemaFor(candidate).safeParse(report).success, false, label);
+    assert.equal(evaluationReportSchemaFor(candidate, fullEvaluationScope(candidate)).safeParse(report).success, false, label);
   }
 });
 
 test('validateEvaluationReport supports multiple failing criteria on the same distractor and same question', () => {
   const candidate = makeCandidate();
   const report = makeReport();
-  report.questionChecks[0].criteria.clarity = 0;
-  report.questionChecks[0].criteria.narrativeConsistency = 0;
-  report.feedbackChecks[0].criteria.indirectness = 0;
-  report.feedbackChecks[0].criteria.diagnosticPrudence = 0;
+  report.questionChecks[0].verdict = 0;
+  report.feedbackChecks[0].verdict = 0;
   report.issues.push(
     {
       scope: 'QUESTION', questionId: 'q1', criterion: 'clarity',
@@ -356,18 +362,17 @@ test('validateEvaluationReport supports multiple failing criteria on the same di
     },
   );
   assert.equal(validateEvaluationReport(input, candidate, report), true);
-  assert.equal(evaluationReportSchemaFor(candidate).safeParse(report).success, true);
+  assert.equal(evaluationReportSchemaFor(candidate, fullEvaluationScope(candidate)).safeParse(report).success, true);
 
-  // Removing one of the two issues on the same distractor must fail 1:1 bijection.
   const incomplete = structuredClone(report);
-  incomplete.issues.pop();
+  incomplete.issues = incomplete.issues.filter(issue => issue.scope !== 'FEEDBACK');
   assert.equal(validateEvaluationReport(input, candidate, incomplete), false);
 });
 
 test('validateEvaluationReport prevents slash collisions between questionId and optionId', () => {
   const candidate = makeCandidate('Q/1');
   const report = makeReport('Q/1');
-  report.feedbackChecks[0].criteria.indirectness = 0;
+  report.feedbackChecks[0].verdict = 0;
   report.issues.push({
     scope: 'FEEDBACK', questionId: 'Q', optionId: '1/B', criterion: 'indirectness',
     reason: 'Colisión.', correctionInstruction: 'Rechazar.',

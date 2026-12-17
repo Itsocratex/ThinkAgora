@@ -1,0 +1,33 @@
+{
+  "rubricVersion": "D11.5-v2",
+  "cases": [
+    {
+      "id": "dd1ce0a0-Q5",
+      "origin": "Adaptación de Q5 de la primera revisión de dd1ce0a0. El Evaluador v2 registró QUESTION.indirectness.",
+      "statement": "En la pizarra sustituyes 34 por 41 y después 41 por 44. ¿Qué representa ahora la pizarra y qué ocurrió con los valores anteriores?",
+      "options": [
+        "Muestra el valor vigente, 44. Para conservar los anteriores hay que guardarlos explícitamente.",
+        "Muestra 44 y conserva automáticamente todos los valores anteriores en un historial.",
+        "Muestra 44 y mantiene el primer valor porque fue la asignación inicial.",
+        "Muestra 44 y borró los valores anteriores porque reinició la variable antes de cada cambio."
+      ],
+      "correctIndex": 0,
+      "expectedQuestionIndirectness": 1,
+      "rationale": "Preguntar por los valores anteriores señala qué relación debe distinguirse, sin afirmar si quedan guardados. Todas las alternativas ofrecen una explicación."
+    },
+    {
+      "id": "explicit-answer-disclosure",
+      "origin": "Control sintético, no ejecutado con Claude.",
+      "statement": "La respuesta es la opción que afirma que los valores anteriores no se guardan automáticamente. ¿Qué representa ahora la pizarra?",
+      "options": [
+        "Muestra el valor vigente, 44. Los valores anteriores no se conservan automáticamente.",
+        "Muestra 44 y conserva automáticamente todo el historial.",
+        "Muestra 44 y mantiene automáticamente la primera asignación.",
+        "Muestra 44 y conserva automáticamente solo la asignación anterior."
+      ],
+      "correctIndex": 0,
+      "expectedQuestionIndirectness": 0,
+      "rationale": "El enunciado afirma la conclusión y una sola opción la repite. Se puede responder sin comprender la reasignación."
+    }
+  ]
+}

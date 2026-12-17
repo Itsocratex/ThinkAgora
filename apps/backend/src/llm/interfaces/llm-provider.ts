@@ -15,7 +15,10 @@ export interface LlmRequest<T> {
   promptVersion: string;
   messages: readonly LlmMessage[];
   schema: ZodType<T>;
+  structuredOutput?: 'native';
+  decodeJsonContainers?: true;
   normalizeOutput?: (output: unknown) => unknown;
+  outputContext?: { stage: string; schemaVersion: string; candidateRevision?: number };
 }
 
 export interface LlmUsage {

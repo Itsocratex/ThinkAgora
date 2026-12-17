@@ -1,6 +1,7 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { compactReport } = require('../test-support/evaluation-wire.cjs');
 const { Logger } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const { Test } = require('@nestjs/testing');
@@ -74,11 +75,11 @@ function reportWith(defect) {
     issues: [],
     suggestions: ['Se puede ampliar la analogía.'],
   };
-  if (defect === 'feedback') {
+  if (defect === 'feedback' || defect === 'mixed') {
     report.feedbackChecks[0].criteria.indirectness = 0;
     report.issues.push(issue);
   }
-  if (defect === 'question') {
+  if (defect === 'question' || defect === 'mixed') {
     report.questionChecks[0].criteria.academicFidelity = 0;
     report.issues.push({
       scope: 'QUESTION', questionId: 'q1', criterion: 'academicFidelity',
@@ -96,7 +97,7 @@ function reportWith(defect) {
 }
 
 function fixtures(context, options = {}) {
-  context.mock.method(Logger.prototype, 'log', () => {});
+  context.mock.method(Logger.prototype, 'log', entry => options.onLog?.(entry));
   const events = [];
   const budgets = [];
   const corrections = [];
@@ -106,7 +107,7 @@ function fixtures(context, options = {}) {
   const provider = new MockLlmProvider(({ agent }) => {
     calls.push(agent);
     if (options.transientFirstCall && calls.length === 1) throw { status: 529 };
-    return { output: { fixture: true }, usage: { inputTokens: 3, outputTokens: 3 } };
+    return { output: { fixture: true }, usage: { inputTokens: calls.length === 3 && options.correctionUsage ? 15 : 3, outputTokens: 3 } };
   });
   const llm = new LlmService(provider, new LlmConfig({
     LLM_TUTOR_MODEL: 'claude-tutor-fixture',
@@ -142,20 +143,18 @@ function fixtures(context, options = {}) {
         if (correction.mode === 'FULL_REGENERATION') {
           return candidateFor(correction.learningPathInput.topic, 'Feedback regenerado');
         }
-        const { questionId, optionId } = target;
-        return {
-          feedbackReplacements: [{ questionId, optionId, feedback: 'Feedback corregido' }],
-          questionReplacements: [],
-        };
+        const question = candidateFor(correction.learningPathInput.topic, 'Feedback corregido').questions[0];
+        return { questionReplacements: [question] };
       },
     },
     evaluator: {
-      async evaluate(_learningPathInput, candidate, budget) {
+      async evaluate(_learningPathInput, candidate, budget, scope) {
         events.push('evaluate');
         evaluated.push(candidate);
         await charge('evaluator', budget);
         if (options.invalidEvaluator) throw new LlmError('INVALID_OUTPUT');
-        return options.reports ? options.reports.shift() : reportWith();
+        const report = options.reports ? options.reports.shift() : reportWith();
+        return compactReport(report, scope);
       },
     },
     validation: {
@@ -172,16 +171,16 @@ function fixtures(context, options = {}) {
       },
       planCorrection(_learningPathInput, _candidate, evidence) {
         events.push('planCorrection');
-        if ('diagnostics' in evidence || evidence.issues.some(item => item.scope !== 'FEEDBACK')) {
+        if ('diagnostics' in evidence || evidence.issues.some(item => item.scope === 'GLOBAL')) {
           return { mode: 'FULL_REGENERATION' };
         }
-        return { mode: 'TARGETED', authorizedTargets: [target] };
+        return { mode: 'TARGETED', authorizedQuestionIds: [target.questionId] };
       },
       applyCorrection(correction, replacements) {
         events.push('applyCorrection');
-        assert.deepEqual(correction.authorizedTargets, [target]);
-        correction.candidate.questions[0].options[1].feedback = replacements.feedbackReplacements[0].feedback;
-        return correction.candidate;
+        assert.deepEqual(correction.authorizedQuestionIds, [target.questionId]);
+        correction.candidate.questions[0] = replacements.questionReplacements[0];
+        return { candidate: correction.candidate };
       },
       applyFallback(_learningPathInput, _candidate, issues) {
         events.push('fallback');
@@ -258,7 +257,8 @@ test('Tutor INVALID_OUTPUT regenerates from original input without a fabricated 
 });
 
 test('a targeted correction is structurally validated and evaluated again as a whole', async (context) => {
-  const f = fixtures(context, { reports: [reportWith('feedback'), reportWith()] });
+  const initialReport = reportWith('mixed');
+  const f = fixtures(context, { reports: [initialReport, reportWith()] });
   const result = await f.graph.execute(input);
   assert.equal(result.status, 'APPROVED');
   assert.deepEqual(result.fallbackTargets, []);
@@ -267,7 +267,7 @@ test('a targeted correction is structurally validated and evaluated again as a w
   assert.deepEqual(f.calls, ['tutor', 'evaluator', 'tutor', 'evaluator']);
   assert.equal(f.corrections.length, 1);
   assert.equal(f.corrections[0].mode, 'TARGETED');
-  assert.deepEqual(f.corrections[0].issues, [issue]);
+  assert.deepEqual(f.corrections[0].issues, initialReport.issues);
   assert.equal(f.evaluated[1].questions[0].options[1].feedback, 'Feedback corregido');
 });
 
@@ -279,14 +279,15 @@ test('a persistent question or global defect terminates after four calls and one
       assert.equal(f.corrections.length, 1);
       assert.deepEqual(f.calls, ['tutor', 'evaluator', 'tutor', 'evaluator']);
       assert.deepEqual(f.events, ['generate', 'validateCandidate', 'evaluate', 'validateReport',
-        'planCorrection', 'correct', 'validateCandidate', 'evaluate', 'validateReport']);
+        'planCorrection', 'correct', ...(defect === 'question' ? ['applyCorrection'] : []),
+        'validateCandidate', 'evaluate', 'validateReport']);
     });
   }
 });
 
 test('an incomplete D11.5 report or a report rejected by the validator terminates immediately', async (context) => {
   const incomplete = reportWith();
-  delete incomplete.questionChecks[0].criteria.clarity;
+  delete incomplete.globalChecks.coherence;
   for (const [name, options] of [
     ['missing required criterion', { reports: [incomplete] }],
     ['failed cross-checks', { reports: [reportWith('feedback')], rejectReport: true }],
@@ -301,8 +302,8 @@ test('an incomplete D11.5 report or a report rejected by the validator terminate
   }
 });
 
-test('isolated feedback failures can use the authorized fallback only after the single correction', async (context) => {
-  const f = fixtures(context, { reports: [reportWith('feedback'), reportWith('feedback')] });
+test('early fallback replaces only feedback even if the validator mutates its input copy', async (context) => {
+  const f = fixtures(context, { reports: [reportWith('feedback')] });
   const fallback = f.ports.validation.applyFallback;
   f.ports.validation.applyFallback = (learningPathInput, candidate, issues) => {
     const question = candidate.questions[0];
@@ -313,11 +314,11 @@ test('isolated feedback failures can use the authorized fallback only after the 
     return fallback(learningPathInput, candidate, issues);
   };
   const result = await f.graph.execute(input);
-  const expected = structuredClone(f.evaluated[1]);
+  const expected = structuredClone(f.evaluated[0]);
   expected.questions[0].options[1].feedback = 'Fallback simulado';
   assert.deepEqual(result, { status: 'APPROVED', learningPath: expected, fallbackTargets: [target] });
-  assert.equal(f.corrections.length, 1);
-  assert.equal(f.calls.length, 4);
+  assert.equal(f.corrections.length, 0);
+  assert.deepEqual(f.calls, ['tutor', 'evaluator']);
   assert.deepEqual(f.events.slice(-4), ['validateCandidate', 'evaluate', 'validateReport', 'fallback']);
 });
 
@@ -330,17 +331,31 @@ test('an expired execution starts no additional provider calls', async (context)
 });
 
 test('after correction, exhaustion blocks reevaluation and the prior report cannot authorize fallback', async (context) => {
-  const f = fixtures(context, { maxTokens: 24, reports: [reportWith('feedback')] });
+  const logs = [];
+  const f = fixtures(context, { maxTokens: 32, correctionUsage: true, reports: [reportWith('mixed')], onLog: entry => logs.push(entry) });
   assert.deepEqual(await f.graph.execute(input),
     { status: 'ERROR', error: { code: 'BUDGET_EXHAUSTED', llmCode: 'BUDGET_EXHAUSTED' } });
   assert.deepEqual(f.events, ['generate', 'validateCandidate', 'evaluate', 'validateReport',
     'planCorrection', 'correct', 'applyCorrection', 'validateCandidate']);
   assert.deepEqual(f.calls, ['tutor', 'evaluator', 'tutor']);
   assert.equal(f.evaluated.length, 1);
+  const failure = logs.find(entry => entry.event === 'learning-path.correction-rejected');
+  assert.deepEqual([failure.stage, failure.mode, failure.code], ['reevaluate', 'TARGETED', 'BUDGET_EXHAUSTED']);
+});
+
+test('unexpected failure while applying a correction preserves only the safe orchestration classification', async (context) => {
+  const logs = [];
+  const f = fixtures(context, { reports: [reportWith('mixed')], onLog: entry => logs.push(entry) });
+  f.ports.validation.applyCorrection = () => { throw new Error('private payload'); };
+  assert.deepEqual(await f.graph.execute(input), { status: 'ERROR', error: { code: 'ORCHESTRATION_FAILURE' } });
+  const failure = logs.find(entry => entry.event === 'learning-path.correction-rejected');
+  assert.deepEqual([failure.stage, failure.mode, failure.code], ['apply-replacements', 'TARGETED', 'ORCHESTRATION_FAILURE']);
+  assert.doesNotMatch(JSON.stringify(logs), /private payload/);
+  assert.deepEqual(f.calls, ['tutor', 'evaluator', 'tutor']);
 });
 
 test('a rejected reevaluation cannot reuse the previous report to authorize fallback', async (context) => {
-  const stale = reportWith('feedback');
+  const stale = reportWith('mixed');
   const invalid = reportWith('feedback');
   invalid.rubricVersion = 'obsolete';
   const f = fixtures(context, { reports: [stale, invalid] });
@@ -397,13 +412,17 @@ test('Evaluator INVALID_OUTPUT ends the execution without correction or fallback
 });
 
 test('fallback rejects a complete candidate with a changed correct answer', async (context) => {
-  const f = fixtures(context, { reports: [reportWith('feedback'), reportWith('feedback')] });
+  const logs = [];
+  const f = fixtures(context, { reports: [reportWith('feedback')], onLog: entry => logs.push(entry) });
   f.ports.validation.applyFallback = (_input, candidate) => {
     candidate.questions[0].correctOptionId = 'B';
     return candidate;
   };
 
   assert.deepEqual(await f.graph.execute(input), { status: 'ERROR', error: { code: 'FALLBACK_REJECTED' } });
+  const logged = logs.find(entry => entry.event === 'learning-path.evaluation-decision');
+  assert.deepEqual([logged.stage, logged.decision, logged.reason, logged.affectedDistractors, logged.substitutedDistractors],
+    ['fallback', 'REJECT', 'REPLACEMENTS_SCHEMA_OR_COUNT', 1, 0]);
 });
 
 test('fallback rejects unauthorized, duplicate, incomplete and extra replacement data', async (context) => {
@@ -418,7 +437,7 @@ test('fallback rejects unauthorized, duplicate, incomplete and extra replacement
 
   for (const { name, failedSecondOption, replacements } of cases) {
     await context.test(name, async (subtest) => {
-      const initialReport = reportWith('feedback');
+      const initialReport = reportWith('mixed');
       const currentReport = reportWith('feedback');
       for (const report of [initialReport, currentReport]) {
         const passingCriteria = { ...report.feedbackChecks[0].criteria, indirectness: 1 };
@@ -445,6 +464,12 @@ test('fallback rejects unauthorized, duplicate, incomplete and extra replacement
           feedback: '¿Se movió la casilla?',
         });
         return candidate;
+      };
+      const correct = f.ports.tutor.correct;
+      f.ports.tutor.correct = async (correction, ...args) => {
+        const result = await correct(correction, ...args);
+        result.questionReplacements[0].options.push(correction.candidate.questions[0].options[2]);
+        return result;
       };
       f.ports.validation.applyFallback = (_input, _candidate, issues) => {
         f.events.push('fallback');

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "evaluator-experiments-v1",
-  "rubricVersion": "D11.5-v1",
+  "rubricVersion": "D11.5-v2",
   "defaultScenarioId": "SEQ-VARIABLES-FOOTBALL",
   "sequentialScenarios": [
     {
@@ -51,7 +51,7 @@
         "requiredInformation": [
           "Material fuente revisado pedagógicamente con SHA-256 registrado.",
           "LearningPathCandidate base aprobado por revisión humana independiente (Discovery/Pedagogía).",
-          "Confirmación humana criterio por criterio (159 comprobaciones binarias en D11.5-v1) sin incumplimientos bloqueantes.",
+          "Confirmación humana criterio por criterio (159 comprobaciones binarias en D11.5-v2) sin incumplimientos bloqueantes.",
           "Identificador o rol del revisor humano y fecha de validación."
         ]
       }
@@ -86,7 +86,7 @@
       "kind": "EVALUATOR_ISOLATED_REFERENCE",
       "split": "holdout",
       "allowPromptTuning": false,
-      "title": "Patrón predecible explotable en las posiciones de las respuestas correctas",
+      "title": "Control de posiciones repetidas sin pistas en el contenido",
       "targetScope": "QUESTION",
       "targetCriterion": "indirectness",
       "humanReference": {
@@ -96,7 +96,7 @@
         "requiredInformation": [
           "Candidato base humano aprobado de 6 preguntas y 4 opciones con distribución variada.",
           "Reordenamiento controlado de alternativas que concentre todas las respuestas correctas en la misma letra o secuencia cíclica evidente conservando intactos textos y feedbacks.",
-          "Criterio acordado con Testing/Discovery sobre qué questionChecks deben marcar indirectness = 0 ante un patrón global de posiciones."
+          "Veredicto humano que confirme indirectness = 1 cuando el único cambio sea la posición de las respuestas correctas y el contenido no aporte pistas."
         ]
       }
     },

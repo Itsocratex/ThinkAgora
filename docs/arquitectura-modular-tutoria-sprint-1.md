@@ -33,27 +33,44 @@ El diseño toma como fuente `docs/arquitectura.md`, `docs/decisiones/README.md` 
 
 ### Responsabilidad de `LearningPathValidator`
 
-`LearningPathValidator` implementa las cinco operaciones deterministas requeridas por `LearningPathGraph` según `D11.5-v1`:
+`LearningPathValidator` implementa las operaciones deterministas requeridas por `LearningPathGraph` para `D11.5-v2`.
 
 - `validateCandidate`: valida el candidato contra Zod y verifica `questionCount`, `optionsPerQuestion`, unicidad de IDs (fuentes, conceptos, preguntas y opciones), referencias válidas en `conceptIds`, `sourceIds` y `correctOptionId`, ausencia de `feedback`/`possibleMisconception` en la opción correcta y presencia obligatoria de ambos en cada distractor.
-- `validateReport`: delega en `validateEvaluationReport` para comprobar la versión de rúbrica `D11.5-v1`, cobertura exacta 1:1 de `questionChecks` y `feedbackChecks` (sin evaluar `correctOptionId`), biyección 1:1 entre criterios en `0` e `issues` y validez de `GLOBAL.targets`.
-- `planCorrection`: selecciona `FULL_REGENERATION` ante defectos estructurales o hallazgos `GLOBAL` no localizables; ante defectos localizables construye un plan `TARGETED` con objetivos validados y deduplicados, donde el reemplazo de una pregunta (`QUESTION`) absorbe los objetivos `FEEDBACK` de esa misma pregunta.
-- `applyCorrection`: exige correspondencia exacta con `authorizedTargets` (rechaza objetivos ajenos, faltantes, duplicados, solapados o parches sobre `correctOptionId`) y fusiona los cambios atómicamente sobre una copia del candidato.
+- `EvaluatorAgent` valida la cobertura de preguntas, distractores y criterios globales de la salida `EvaluationReport-v3`. Después deriva el informe interno `EvaluationReport-v2`. `validateReport` sigue verificando en el grafo la revisión, el alcance y la correspondencia entre veredictos y hallazgos.
+- `planCorrection` selecciona `FULL_REGENERATION` ante defectos estructurales o hallazgos `GLOBAL` no localizables. Para `TARGETED`, proyecta los hallazgos a `authorizedQuestionIds` y registra un solo ID por pregunta afectada.
+- `applyCorrection` exige exactamente un reemplazo completo por ID autorizado. Rechaza reemplazos faltantes, duplicados o ajenos y conserva el orden y las preguntas restantes.
 - `applyFallback`: produce reemplazos deduplicados con el texto de fallback determinista únicamente para los distractores reportados, rechazando referencias inválidas o dirigidas a la opción correcta.
 
 ### Flujo de preparación y estados de la sesión
 
 1. `POST /sessions` valida asignatura y tema mediante `CatalogService`, crea `StudySession` en estado `PREPARING` con un `operationId` y `version = 1`, persiste el registro en `InMemorySessionRepository`, devuelve HTTP `202` e inicia de forma asíncrona `SessionPreparationService.startPreparation()`.
-2. `SessionPreparationService` invoca `TutoringService.generateLearningPath()` → `LearningPathGraph.execute()`, ejecutando generación, validación estructural, evaluación con `D11.5-v1` y, si corresponde, la única ronda de corrección o fallback dentro de `PREPARING`.
+2. `SessionPreparationService` invoca `TutoringService.generateLearningPath()` → `LearningPathGraph.execute()`. El grafo admite una recuperación estructural antes de la evaluación inicial con `D11.5-v2` y una ronda independiente de corrección pedagógica.
 3. Al finalizar, `SessionPreparationService` recarga la sesión y verifica `operationId` y `version` esperada antes de actualizar atómicamente el repositorio (descartando resultados tardíos u obsoletos): si el grafo aprueba el recorrido, `approveLearningPath()` transita la sesión a `AWAITING_ANSWER`; si el grafo falla, `failPreparation()` transita la sesión a `ERROR`.
 4. `GET /sessions/:sessionId` devuelve la proyección pública generada por `SessionMapper` (sin exponer soluciones, justificaciones, feedback privado ni preguntas futuras) y no realiza llamadas al LLM.
 
 ### Manejo de fallos
 
-- **Rechazo de propuesta:** un candidato estructuralmente inválido no llega al Evaluador; si vuelve a fallar tras la ronda de corrección termina en `INVALID_CANDIDATE`. Un informe inválido, incompleto o inconsistente del Evaluador termina de inmediato en `INVALID_REPORT` sin corrección ni fallback. Un parche fuera de `authorizedTargets` termina en `INVALID_CORRECTION`.
-- **Corrección permitida:** se admite como máximo **1 ronda interna de corrección** por ejecución dentro del presupuesto compartido (`LlmBudget`: hasta 4 llamadas ordinarias y 1 reintento técnico compartido). Todo candidato corregido vuelve a pasar por validación estructural y evaluación completa; un informe anterior nunca autoriza publicación ni fallback sobre un candidato modificado.
-- **Aplicación de fallback:** procede solo después de agotar la única ronda de corrección, cuando existe un informe vigente válido y completo con todos los criterios de pregunta y globales en `1` y persisten únicamente defectos aislados de `FEEDBACK`. Sustituye solo los distractores afectados y permite pasar la sesión a `AWAITING_ANSWER`.
+- **Rechazo de propuesta:** un candidato estructuralmente inválido queda fuera de la evaluación. Si vuelve a fallar tras la ronda de corrección, termina en `INVALID_CANDIDATE`. Un informe inválido, incompleto o inconsistente del Evaluador termina en `INVALID_REPORT`. Una lista que no coincide con `authorizedQuestionIds` termina en `INVALID_CORRECTION`. El evento interno `learning-path.correction-rejected` conserva el ID de ejecución, la etapa, el modo, la revisión y códigos o conteos disponibles. La respuesta HTTP conserva el error público vigente.
+- **Corrección permitida:** una recuperación estructural y una corrección pedagógica comparten el presupuesto. Normalmente hay hasta cuatro llamadas ordinarias, con una quinta disponible si se usa la recuperación estructural. Sigue vigente el único reintento técnico compartido. La corrección pedagógica requiere presupuesto reservado para verificarla. El candidato se valida y se evalúa nuevamente antes de publicar.
+- **Aplicación de fallback:** exige un candidato estructuralmente válido y un informe vigente, completo y válido, con todos los criterios de pregunta y globales en `1`. Tras la evaluación inicial se admite únicamente cuando todos los defectos de `FEEDBACK` corresponden al mismo distractor. Sustituye solo ese texto y permite publicar sin consumir la ronda ni reevaluar. Con más distractores afectados o defectos de pregunta o globales se mantiene la ronda de corrección y reevaluación. Tras la reevaluación se conserva el fallback para los defectos residuales de feedback elegibles.
+- **Diagnóstico de evaluación:** `learning-path.evaluation-decision` registra la ejecución, revisión, ronda, etapa, decisión, código y motivo interno. Incluye conteos por ámbito y criterio del informe vigente validado y cantidades de distractores afectados y sustituidos cuando corresponda. El evento omite prompts, contenido académico, respuestas brutas y credenciales.
 - **Sesión en `ERROR`:** ante cualquier desenlace de error del grafo (`NOT_CONFIGURED`, `INVALID_INPUT`, `INVALID_CANDIDATE`, `INVALID_REPORT`, `INVALID_CORRECTION`, `PERSISTENT_DEFECTS`, `FALLBACK_REJECTED`, `BUDGET_EXHAUSTED`, `LLM_FAILURE`, `ORCHESTRATION_FAILURE`) o excepción no controlada, la sesión pasa a `ERROR` con código `LEARNING_PATH_GENERATION_FAILED` y nunca se expone como lista. Los fallos de configuración, credenciales, esquema inválido o falta de colaboradores quedan con `retryable: false`; el resto queda marcado con `retryable: true` (sujeto al límite de reintento manual).
+
+### Informe compacto y calibración
+
+`EvaluatorPrompt-v5` emite `EvaluationReport-v3` con la semántica de los 17 criterios de `D11.5-v2`. Declara `evaluatedQuestionIds`, `evaluatedDistractors` y `evaluatedGlobalCriteria` y devuelve únicamente hallazgos bloqueantes en `issues`. El Backend comprueba que cada elemento solicitado figure exactamente una vez y deriva los veredictos por ámbito. Para seis preguntas y cuatro alternativas, los 27 veredictos binarios existen en el informe interno. Dos hallazgos de feedback sobre un mismo distractor lo rechazan una sola vez y dejan vigente el veredicto de la pregunta.
+
+Los [casos de calibración](../apps/backend/experiments/fixtures/evaluator-calibration-references.json) incluyen Q5 de `dd1ce0a0` y un control sintético de revelación explícita. La ejecución histórica atribuyó a la pregunta una pista por mencionar los valores previos. El resultado esperado en la nueva política es que esa mención sea válida si el estudiante todavía debe interpretar qué conservó la variable. El control explicita la conclusión y sí espera un hallazgo de `QUESTION.indirectness`. Los veredictos esperados se verifican con mocks. Falta comprobar cómo los aplica Claude.
+
+Para corregir, el Tutor recibe las preguntas autorizadas, sus hallazgos y el contexto académico y conceptual. Backend verifica orden, cantidades, conceptos, referencias, plan, escenario y hashes SHA-256 de preguntas intactas. Una reevaluación `LOCAL` incluye las preguntas modificadas y sus distractores, con un resumen de las restantes y los tres criterios globales. Se conservan veredictos de preguntas y feedback únicamente para preguntas intactas. Los globales provienen siempre de la última evaluación. Si la evaluación previa detectó afectación global o se regeneró el recorrido, la reevaluación es `FULL`. Una corrección sin cambios verificables termina en `PERSISTENT_DEFECTS`.
+
+### Contrato de salida del Tutor
+
+`TutorPrompt-v5` y `TutorCorrectionPrompt-v7` usan `correctOption` y `distractors`. El Backend reconstruye `options` y `correctOptionId`, distribuye de forma aleatoria y equilibrada las posiciones antes de evaluar, y mantiene la posición de la respuesta en los reemplazos dirigidos. Cada alternativa conserva su ID, texto y feedback asociado. Frontend presenta las letras según el orden recibido y envía el ID seleccionado.
+
+El Tutor busca alternativas comparables en extensión, estructura y detalle. El Evaluador exige una pista observable que permita acertar sin comprender el concepto para rechazar `QUESTION.indirectness`. La extensión se mide solo en los [experimentos de calibración](integracion-llm-sprint-1.md#calibración-controlada-del-evaluador).
+
+Si el catálogo define el escenario, el Tutor lo recibe como contexto y el Backend incorpora únicamente el título y la descripción acordados. En el flujo narrativo dinámico el Tutor aporta también las correspondencias y las limitaciones.
 
 ## Verificación local y automatizada
 
