@@ -31,8 +31,8 @@ export class TutorAgent implements GraphTutor {
     return this.generateLearningPath(input, budget);
   }
 
-  correct(input: CorrectionInput, budget: LlmBudget): Promise<CorrectionOutput> {
-    return this.correctLearningPath(input, budget);
+  correct(input: CorrectionInput, budget: LlmBudget, candidateRevision?: number): Promise<CorrectionOutput> {
+    return this.correctLearningPath(input, budget, undefined, candidateRevision);
   }
 
   generateLearningPath(
@@ -41,11 +41,11 @@ export class TutorAgent implements GraphTutor {
     return this.generateCandidate(input, TUTOR_PROMPT_VERSION, [
       { role: 'system', content: TUTOR_PROMPT },
       { role: 'user', content: generationMessage(input) },
-    ], budget, diagnostics);
+    ], budget, diagnostics, 'generate');
   }
 
   async correctLearningPath(
-    input: CorrectionInput, budget: LlmBudget, diagnostics?: LlmAttemptDiagnostic[],
+    input: CorrectionInput, budget: LlmBudget, diagnostics?: LlmAttemptDiagnostic[], candidateRevision?: number,
   ): Promise<CorrectionOutput> {
     const messages = [
       { role: 'system' as const, content: TUTOR_CORRECTION_PROMPT },
@@ -54,6 +54,8 @@ export class TutorAgent implements GraphTutor {
     if (input.mode === 'TARGETED') {
       const output = await this.llm.generateStructured({
         agent: 'tutor', structuredOutput: 'native', promptVersion: TUTOR_CORRECTION_PROMPT_VERSION,
+        decodeJsonContainers: true,
+        outputContext: { stage: 'correct', schemaVersion: 'TutorQuestionReplacements-v1', candidateRevision },
         messages, ...tutorCorrectionOutput,
       }, budget, diagnostics);
       return { questionReplacements: output.questionReplacements.map(question => {
@@ -62,14 +64,17 @@ export class TutorAgent implements GraphTutor {
         return placeTutorQuestion(question, Math.max(0, correctPosition), previous?.options);
       }) };
     }
-    return this.generateCandidate(input.learningPathInput, TUTOR_CORRECTION_PROMPT_VERSION, messages, budget, diagnostics);
+    return this.generateCandidate(input.learningPathInput, TUTOR_CORRECTION_PROMPT_VERSION, messages, budget, diagnostics,
+      'regenerate', candidateRevision);
   }
 
   private async generateCandidate(
     input: LearningPathInput, promptVersion: string, messages: LlmMessage[],
-    budget: LlmBudget, diagnostics?: LlmAttemptDiagnostic[],
+    budget: LlmBudget, diagnostics: LlmAttemptDiagnostic[] | undefined, stage: 'generate' | 'regenerate', candidateRevision?: number,
   ): Promise<LearningPathCandidate> {
-    const request = { agent: 'tutor' as const, structuredOutput: 'native' as const, promptVersion, messages };
+    const schemaVersion = input.predefinedNarrative ? 'TutorFixedCandidate-v1' : 'TutorCandidate-v1';
+    const request = { agent: 'tutor' as const, structuredOutput: 'native' as const, decodeJsonContainers: true as const,
+      promptVersion, messages, outputContext: { stage, schemaVersion, candidateRevision } };
     if (input.predefinedNarrative) {
       const output = await this.llm.generateStructured({ ...request, ...tutorFixedCandidateOutput }, budget, diagnostics);
       return {

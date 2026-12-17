@@ -24,10 +24,11 @@ export type CorrectionApplication =
 export interface LearningPathCollaborators {
   tutor: {
     generate(input: LearningPathInput, budget: LlmBudget): Promise<LearningPathCandidate>;
-    correct(input: CorrectionInput, budget: LlmBudget): Promise<CorrectionOutput>;
+    correct(input: CorrectionInput, budget: LlmBudget, candidateRevision?: number): Promise<CorrectionOutput>;
   };
   evaluator: {
-    evaluate(input: LearningPathInput, candidate: LearningPathCandidate, budget: LlmBudget, scope: EvaluationScope): Promise<EvaluationResult>;
+    evaluate(input: LearningPathInput, candidate: LearningPathCandidate, budget: LlmBudget, scope: EvaluationScope,
+      stage?: 'evaluate' | 'reevaluate'): Promise<EvaluationResult>;
   };
   validation: {
     validateCandidate(input: LearningPathInput, candidate: LearningPathCandidate): StructuralValidation;

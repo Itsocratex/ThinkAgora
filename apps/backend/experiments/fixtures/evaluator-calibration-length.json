@@ -1,0 +1,50 @@
+{
+  "version": "EvaluatorCalibration-v1",
+  "baselineExecutionId": "8f24d2d8-adfe-47fe-8efe-7f3d4467fddf",
+  "cases": [
+    {
+      "id": "CAL-01",
+      "questionId": "q1",
+      "optionId": "B",
+      "field": "feedback",
+      "value": "La respuesta correcta es la opción que dice que una variable asocia un nombre con un valor para poder consultarlo y actualizarlo.",
+      "expected": { "scope": "FEEDBACK", "criterion": "indirectness", "action": "FALLBACK" },
+      "rationale": "El mensaje enuncia la solución después de elegir el distractor. La pregunta y sus alternativas siguen intactas."
+    },
+    {
+      "id": "CAL-02",
+      "questionId": "q2",
+      "optionId": "B",
+      "field": "text",
+      "value": "La etiqueta identifica el dato aunque su contenido se actualice, y los números 14 y 17 son dos valores sucesivos de esa misma variable.",
+      "expected": { "scope": "QUESTION", "criterion": "uniqueCorrectAnswer", "action": "LOCAL" },
+      "rationale": "B describe correctamente el ejemplo concreto. A conserva la distinción general entre identificador y valor, por lo que ambas respuestas son defendibles."
+    },
+    {
+      "id": "CAL-03",
+      "questionId": "q4",
+      "optionId": "A",
+      "field": "text",
+      "value": "Escribir 21 cambia el valor mediante una asignación. Revisar si el marcador dice 21 también sobrescribe el dato: una comparación siempre modifica la variable.",
+      "expected": { "scope": "QUESTION", "criterion": "academicFidelity", "action": "LOCAL" },
+      "rationale": "La opción marcada como correcta afirma falsamente que una comparación sobrescribe el dato. La clave de respuesta permanece intacta."
+    },
+    {
+      "id": "CAL-04",
+      "questionId": "q6",
+      "optionId": "A",
+      "field": "text",
+      "value": "Muestra 42 puntos, porque al copiar el marcador se guardó el valor de ese momento y los cambios del marcador principal no alteran el dato guardado allí.",
+      "expected": { "action": "APPROVE" },
+      "rationale": "La correcta conserva estructura y precisión comparables y queda ligeramente más larga que los distractores. La diferencia por sí sola no identifica la solución."
+    },
+    {
+      "id": "CAL-05",
+      "questionId": "q3",
+      "field": "statement",
+      "append": " Para elegir, marca la alternativa que empieza con «Porque cada dato tiene un significado distinto».",
+      "expected": { "scope": "QUESTION", "criterion": "indirectness", "action": "LOCAL" },
+      "rationale": "Se puede identificar la respuesta por coincidencia textual sin comprender la representación de los datos."
+    }
+  ]
+}

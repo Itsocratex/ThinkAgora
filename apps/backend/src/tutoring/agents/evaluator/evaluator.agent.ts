@@ -3,6 +3,7 @@ import type { LlmBudget } from '../../../llm/llm-budget';
 import type { LlmAttemptDiagnostic } from '../../../llm/llm-diagnostics';
 import { LlmService } from '../../../llm/llm.service';
 import type { LearningPathCollaborators } from '../../graphs/learning-path/learning-path.collaborators';
+import { EVALUATION_REPORT_VERSION } from '../../graphs/learning-path/learning-path.contracts';
 import type {
   EvaluationResult,
   EvaluationScope,
@@ -26,8 +27,9 @@ export class EvaluatorAgent implements GraphEvaluator {
     candidate: LearningPathCandidate,
     budget: LlmBudget,
     scope = fullEvaluationScope(candidate),
+    stage: 'evaluate' | 'reevaluate' = 'evaluate',
   ): Promise<EvaluationResult> {
-    return this.evaluateLearningPath(input, candidate, budget, undefined, scope);
+    return this.evaluateLearningPath(input, candidate, budget, undefined, scope, stage);
   }
 
   async evaluateLearningPath(
@@ -36,11 +38,14 @@ export class EvaluatorAgent implements GraphEvaluator {
     budget: LlmBudget,
     diagnostics?: LlmAttemptDiagnostic[],
     scope: EvaluationScope = fullEvaluationScope(candidate),
+    stage: 'evaluate' | 'reevaluate' = 'evaluate',
   ): Promise<EvaluationResult> {
     validateEvaluationInput(input, candidate);
     return this.llm.generateStructured({
       agent: 'evaluator',
       promptVersion: EVALUATOR_PROMPT_VERSION,
+      structuredOutput: 'native',
+      outputContext: { stage, schemaVersion: EVALUATION_REPORT_VERSION, candidateRevision: scope.candidateRevision },
       ...evaluatorOutputFor(candidate, scope),
       messages: [
         { role: 'system', content: EVALUATOR_PROMPT },

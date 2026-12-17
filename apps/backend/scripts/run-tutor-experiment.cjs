@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const { resolve } = require('node:path');
 const { LlmBudget } = require('../dist/llm/llm-budget.js');
+const { writeInvalidOutputArtifacts } = require('../dist/llm/invalid-output-artifact.js');
 const { LlmConfig } = require('../dist/llm/config/llm.config.js');
 const { LlmError } = require('../dist/llm/llm-error.js');
 const { TutorAgent } = require('../dist/tutoring/agents/tutor/tutor.agent.js');
@@ -271,7 +272,7 @@ async function main(argv = process.argv.slice(2), overrides = {}) {
     } else {
       session = await deps.createTutor({ timeoutMs });
       // Reuse the same budget implementation with the time limit of this isolated experiment.
-      budget = new LlmBudget(execution);
+      budget = new LlmBudget(execution, false, captureDiagnostics ? [content] : undefined);
       const output = correction
         ? await session.tutor.correctLearningPath(correction, budget, attempts)
         : await session.tutor.generateLearningPath(input.data, budget, attempts);
@@ -291,6 +292,18 @@ async function main(argv = process.argv.slice(2), overrides = {}) {
     outcome = { status: 'ERROR', errorCode, failure: { stage: 'EXECUTION', reasons: [errorCode] } };
   } finally {
     const metrics = budget?.snapshot() ?? null;
+    let invalidOutputDirectory;
+    let failedInvalidOutputAttempts;
+    if (budget?.invalidOutputs?.length) {
+      try {
+        const directory = resolve(resultDirectory, budget.executionId);
+        await mkdir(directory, { mode: 0o700 });
+        invalidOutputDirectory = budget.executionId;
+        failedInvalidOutputAttempts = await writeInvalidOutputArtifacts(directory, budget.invalidOutputs);
+      } catch {
+        failedInvalidOutputAttempts = budget.invalidOutputs.map(({ attempt }) => attempt);
+      }
+    }
     await writeFile(resultPath, serialize({
       ...record,
       ...outcome,
@@ -309,7 +322,7 @@ async function main(argv = process.argv.slice(2), overrides = {}) {
         baselineSha256: baseline?.sha256 ?? null,
       },
       pedagogicalReview: 'PENDING_HUMAN_REVIEW',
-      diagnostics: attempts ? { version: 1, attempts } : undefined,
+      diagnostics: attempts ? { version: 1, attempts, invalidOutputDirectory, failedInvalidOutputAttempts } : undefined,
     }) + '\n');
     await session?.close();
     console.log(`${scenario}: ${outcome.status}. Evidencia: ${resultPath}`);
@@ -333,4 +346,5 @@ if (require.main === module) runCli();
 
 module.exports = {
   EXIT, ExperimentInputError, main, runCli, validateBaseline, validateConfiguredCounts, validateExactTarget,
+  tariff, estimateUsd,
 };

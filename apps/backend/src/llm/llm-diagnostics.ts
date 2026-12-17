@@ -12,7 +12,7 @@ export interface LlmProviderDiagnostics {
     stopReason?: string;
   };
   parsingFailure?: 'NO_TOOL_CALL' | 'INVALID_TOOL_ARGUMENTS' | 'PARSED_OUTPUT_MISSING'
-    | 'INVALID_HTTP_JSON' | 'RESPONSE_DECODE_ERROR';
+    | 'INVALID_HTTP_JSON' | 'RESPONSE_DECODE_ERROR' | 'INVALID_STRUCTURED_JSON';
 }
 
 export interface LlmDiagnosticFailure {
@@ -36,17 +36,18 @@ function jsonAppearance(value: unknown): 'array' | 'object' | undefined {
   if (text.startsWith('[') && text.endsWith(']')) return 'array';
 }
 
-export function normalizeJsonContainers(schema: ZodType, value: unknown): unknown {
+export function normalizeJsonContainers(schema: ZodType, value: unknown, onDecode?: () => void): unknown {
   const expected = schema instanceof z.ZodArray ? 'array' : schema instanceof z.ZodObject ? 'object' : undefined;
   if (typeof value === 'string' && expected && jsonAppearance(value) === expected) {
     try { value = JSON.parse(value); } catch { return value; }
+    onDecode?.();
   }
   if (schema instanceof z.ZodArray && Array.isArray(value)) {
-    return value.map(item => normalizeJsonContainers(schema.element as ZodType, item));
+    return value.map(item => normalizeJsonContainers(schema.element as ZodType, item, onDecode));
   }
   if (schema instanceof z.ZodObject && valueType(value) === 'object') {
     return Object.fromEntries(Object.entries(value as object).map(([key, item]) => [
-      key, Object.hasOwn(schema.shape, key) ? normalizeJsonContainers(schema.shape[key], item) : item,
+      key, Object.hasOwn(schema.shape, key) ? normalizeJsonContainers(schema.shape[key], item, onDecode) : item,
     ]));
   }
   return value;
@@ -80,7 +81,7 @@ export function knownFinishReason(reason: unknown): string | undefined {
   return typeof reason === 'string' && known.includes(reason) ? reason : undefined;
 }
 
-function schemaFields(schema: ZodType): Set<string> {
+export function schemaFields(schema: ZodType): Set<string> {
   const fields = new Set<string>();
   try {
     JSON.stringify(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }), (key, value: unknown) => {

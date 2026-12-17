@@ -69,6 +69,62 @@ test('CLI runs in simulated mode by default (0 live HTTP calls) even if ANTHROPI
   }
 });
 
+test('single-case calibration reuses the published candidate and exercises fallback, local correction and approval', async context => {
+  const dir = makeTempDir(context);
+  const reference = require('../experiments/fixtures/evaluator-calibration-length.json');
+  const { CatalogService } = require('../dist/catalog/catalog.service.js');
+  const { subject, topic, academicContext, ...config } = new CatalogService().getPreparationContext('sub_01', 'topic_01');
+  const input = { ...config, subject: subject.name, topic: topic.name, phase: 'FUNDAMENTALS' };
+  const original = runner.buildDefaultSimulatedCandidate({ ...input, academicContext });
+  original.narrativeContext = input.predefinedNarrative;
+  original.questions.forEach((question, index) => {
+    question.id = `q${index + 1}`;
+    const correct = question.options.find(option => option.id === question.correctOptionId);
+    const optionA = question.options.find(option => option.id === 'A');
+    [correct.id, optionA.id] = [optionA.id, correct.id];
+    question.correctOptionId = 'A';
+  });
+  const baselinePath = path.join(dir, 'baseline');
+  fs.mkdirSync(baselinePath);
+  const baseline = {
+    executionId: reference.baselineExecutionId, status: 'APPROVED',
+    published: { candidate: original, sha256: runner.sha256(JSON.stringify(original, null, 2)) },
+  };
+  fs.writeFileSync(path.join(baselinePath, 'summary.json'), JSON.stringify(baseline));
+  fs.writeFileSync(path.join(baselinePath, 'input.json'), JSON.stringify({
+    ...input, sources: academicContext.sources.map(({ sourceId, content }) => ({ sourceId, sha256: runner.sha256(content) })),
+  }));
+  const unexpectedFetch = context.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network call'); });
+  for (const scenario of reference.cases) {
+    const run = await runner.runExperimentCli([
+      `--calibration=${scenario.id}`, `--baseline=${baselinePath}`, `--artifacts-dir=${dir}`,
+    ], { silent: true });
+    assert.equal(run.exitCode, runner.EXIT.COMPLETED, scenario.id);
+    const { loaded } = readArtifacts(run.results[0].runDir);
+    const summary = loaded['summary.json'];
+    assert.equal(summary.matched, true);
+    assert.equal(summary.action, scenario.expected.action);
+    assert.equal(summary.falseApproval, null);
+    const { variant, revisionHashes, original: recorded } = loaded['tutor-output.json'];
+    assert.deepEqual(recorded, original);
+    assert.deepEqual(variant.questions.filter((question, index) => JSON.stringify(question) !== JSON.stringify(original.questions[index]))
+      .map(({ id }) => id), [scenario.questionId]);
+    const inputs = loaded['evaluator-input.json'];
+    const metrics = loaded['execution-trace.json'].metrics;
+    assert.equal(metrics.calls, scenario.expected.action === 'LOCAL' ? 3 : 1);
+    assert.equal(inputs.scopes[0].mode, 'FULL');
+    if (scenario.expected.action === 'LOCAL') {
+      assert.deepEqual(inputs.scopes[1], { mode: 'LOCAL', candidateRevision: 2, questionIds: [scenario.questionId] });
+      const [before, after] = revisionHashes.map(({ questions }) =>
+        questions.filter(({ questionId }) => questionId !== scenario.questionId));
+      assert.deepEqual(after, before);
+    }
+    assert.equal(summary.length.variant.questions.length, 6);
+  }
+  assert.equal(unexpectedFetch.mock.callCount(), 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(baselinePath, 'summary.json'), 'utf8')), baseline);
+});
+
 test('Rejects any attempt to run real provider without explicit --live flag and blocks --live/--simulated conflict', async (context) => {
   const dir = makeTempDir(context);
 
@@ -234,7 +290,7 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
 
   // 4. Separate models, prompt versions, rubric version, and no raw diagnostics without --diagnostics.
   assert.equal(tutorArt.promptVersion, TUTOR_PROMPT_VERSION);
-  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v3');
+  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v4');
   assert.equal(evalOutArt.rubricVersion, 'D11.5-v2');
   assert.notEqual(summary.models.tutor.effective, summary.models.evaluator.effective);
   assert.equal('rawProviderDiagnostics' in traceArt, false);

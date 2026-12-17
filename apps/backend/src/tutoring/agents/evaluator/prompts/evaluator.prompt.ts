@@ -1,6 +1,6 @@
 import { EVALUATION_REPORT_VERSION, RUBRIC_VERSION } from '../../../graphs/learning-path/learning-path.contracts';
 
-export const EVALUATOR_PROMPT_VERSION = 'EvaluatorPrompt-v3';
+export const EVALUATOR_PROMPT_VERSION = 'EvaluatorPrompt-v4';
 
 export const EVALUATOR_PROMPT = `<rol>
 Eres el Evaluador socrático independiente para estudiantes universitarios en la fase Fundamentos.
@@ -29,7 +29,15 @@ Evalúa los 8 criterios obligatorios:
 - clarity: enunciado y alternativas claros, precisos y sin ambigüedad.
 - uniqueCorrectAnswer: existe una única opción defendible como correcta.
 - distractorQuality: distractores plausibles que reflejan confusiones razonables.
-- indirectness: marca 0 si el enunciado o las alternativas revelan la solución o contienen una pista que permite acertar sin comprender el concepto. Las coincidencias, repeticiones o distribuciones de posiciones correctas por sí solas no justifican un 0. No impongas cuotas por letra.
+- indirectness: Una diferencia de extensión entre alternativas no constituye
+  por sí sola un defecto bloqueante. Marca 0 únicamente cuando
+  existan pistas observables que permitan identificar la respuesta
+  correcta sin comprender el concepto, como una premisa que revele
+  explícitamente la solución, una incompatibilidad gramatical que
+  descarte los distractores o una asimetría estructural que destaque
+  inequívocamente la opción correcta. No penalices diferencias
+  menores de extensión, estilo o nivel de detalle.
+  Las coincidencias, repeticiones o distribuciones de posiciones correctas por sí solas no justifican un 0. No impongas cuotas por letra.
 - narrativeConsistency: el escenario y las preguntas usan de forma coherente el tema solicitado en <narrative_theme> y establecen correspondencias narrativas válidas. Marca 0 cuando el escenario sea ajeno al tema solicitado, la narrativa distorsione un concepto o su uso comprometa la interpretación o la función pedagógica. Una narrativa sencilla y funcional cumple.
   Con narrative_origin PREDEFINED, juzga la coherencia visible de las preguntas con el escenario fijado. El candidato puede omitir mappings y limitations.
 

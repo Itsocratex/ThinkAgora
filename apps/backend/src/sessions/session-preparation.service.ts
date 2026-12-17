@@ -27,6 +27,7 @@ export class SessionPreparationService {
   private readonly logger = new Logger(SessionPreparationService.name);
   private readonly captureEvidence = process.env.NODE_ENV !== 'production'
     && process.env.THINKAGORA_CAPTURE_SESSION_EVIDENCE === 'true';
+  private readonly captureInvalidOutput = this.captureEvidence && process.env.THINKAGORA_CAPTURE_INVALID_LLM_OUTPUT === 'true';
   private readonly inflight = new Map<string, Promise<void>>();
 
   constructor(
@@ -62,7 +63,8 @@ export class SessionPreparationService {
   ): Promise<void> {
     let result: PreparationResult;
     const evidence: LearningPathEvidence | undefined = this.captureEvidence
-      ? { candidates: [], replacements: [], evaluationInputs: [], evaluationProvenance: [], reports: [], decisions: [] }
+      ? { captureInvalidOutput: this.captureInvalidOutput, candidates: [], replacements: [], evaluationInputs: [],
+        evaluationProvenance: [], reports: [], decisions: [] }
       : undefined;
     try {
       result = await this.tutoring.generateLearningPath(input, evidence);
@@ -95,7 +97,12 @@ export class SessionPreparationService {
     }
     if (evidence) {
       try {
-        await writeLearningPathEvidence(generatedSessionsDirectory, sessionId, operation.startedAt, input, result, evidence);
+        const failedAttempts = await writeLearningPathEvidence(
+          generatedSessionsDirectory, sessionId, operation.startedAt, input, result, evidence,
+        );
+        if (failedAttempts.length) {
+          this.logger.warn({ event: 'learning-path.artifact-write-failed', sessionId, invalidOutputAttempts: failedAttempts });
+        }
       } catch {
         this.logger.warn({ event: 'learning-path.artifact-write-failed', sessionId });
       }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LlmBudget } from '../../../llm/llm-budget';
+import { writeInvalidOutputArtifacts } from '../../../llm/invalid-output-artifact';
 import type { evaluationProvenance } from './evaluation-revision';
 import type {
   EvaluationResult, EvaluationScope, LearningPathCandidate, LearningPathInput, PreparationResult, TargetedCorrectionOutput,
@@ -13,6 +14,7 @@ type Revision<T> = { candidateRevision: number; content: T };
 export interface LearningPathEvidence {
   budget?: LlmBudget;
   tutorOnly?: boolean;
+  captureInvalidOutput?: boolean;
   candidates: Revision<LearningPathCandidate>[];
   replacements: Revision<TargetedCorrectionOutput>[];
   evaluationInputs: EvaluationScope[];
@@ -32,7 +34,7 @@ export async function writeLearningPathEvidence(
   input: LearningPathInput,
   result: PreparationResult,
   evidence: LearningPathEvidence,
-): Promise<void> {
+): Promise<number[]> {
   const executionId = evidence.budget?.executionId ?? randomUUID();
   const stamp = new Date(startedAt).toISOString().replace(/[:.]/g, '-');
   const runDirectory = join(directory, `${stamp}--${sessionId}--${executionId}`);
@@ -82,7 +84,9 @@ export async function writeLearningPathEvidence(
   };
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await mkdir(runDirectory, { mode: 0o700 });
+  const failedAttempts = await writeInvalidOutputArtifacts(runDirectory, evidence.budget?.invalidOutputs);
   for (const [file, payload] of Object.entries(data)) {
     await writeFile(join(runDirectory, file), `${serialize(payload)}\n`, { flag: 'wx', mode: 0o600 });
   }
+  return failedAttempts;
 }

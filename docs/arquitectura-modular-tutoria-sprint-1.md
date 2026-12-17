@@ -58,7 +58,7 @@ El diseño toma como fuente `docs/arquitectura.md`, `docs/decisiones/README.md` 
 
 ### Informe compacto y calibración
 
-`EvaluatorPrompt-v3` emite `EvaluationReport-v2` con la semántica de los 17 criterios de `D11.5-v2`. Para seis preguntas y cuatro alternativas, el informe completo contiene 27 veredictos binarios en vez de 159 puntuaciones individuales. Solo envía hallazgos bloqueantes, con el criterio exacto. Las mejoras menores de estilo o dificultad se aceptan si la función pedagógica se cumple.
+`EvaluatorPrompt-v4` emite `EvaluationReport-v2` con la semántica de los 17 criterios de `D11.5-v2`. Para seis preguntas y cuatro alternativas, el informe completo contiene 27 veredictos binarios en vez de 159 puntuaciones individuales. Solo envía hallazgos bloqueantes, con el criterio exacto. Las mejoras menores de estilo o dificultad se aceptan si la función pedagógica se cumple.
 
 Los [casos de calibración](../apps/backend/experiments/fixtures/evaluator-calibration-references.json) incluyen Q5 de `dd1ce0a0` y un control sintético de revelación explícita. La ejecución histórica atribuyó a la pregunta una pista por mencionar los valores previos. El resultado esperado en la nueva política es que esa mención sea válida si el estudiante todavía debe interpretar qué conservó la variable. El control explicita la conclusión y sí espera un hallazgo de `QUESTION.indirectness`. Los veredictos esperados se verifican con mocks. Falta comprobar cómo los aplica Claude.
 
@@ -66,7 +66,9 @@ Para corregir, el Tutor recibe las preguntas autorizadas, sus hallazgos y el con
 
 ### Contrato de salida del Tutor
 
-`TutorPrompt-v4` y `TutorCorrectionPrompt-v6` usan `correctOption` y `distractors`. El Backend reconstruye `options` y `correctOptionId`, distribuye de forma aleatoria y equilibrada las posiciones antes de evaluar, y mantiene la posición de la respuesta en los reemplazos dirigidos. Cada alternativa conserva su ID, texto y feedback asociado. Frontend presenta las letras según el orden recibido y envía el ID seleccionado.
+`TutorPrompt-v5` y `TutorCorrectionPrompt-v7` usan `correctOption` y `distractors`. El Backend reconstruye `options` y `correctOptionId`, distribuye de forma aleatoria y equilibrada las posiciones antes de evaluar, y mantiene la posición de la respuesta en los reemplazos dirigidos. Cada alternativa conserva su ID, texto y feedback asociado. Frontend presenta las letras según el orden recibido y envía el ID seleccionado.
+
+El Tutor busca alternativas comparables en extensión, estructura y detalle. El Evaluador exige una pista observable que permita acertar sin comprender el concepto para rechazar `QUESTION.indirectness`. La extensión se mide solo en los [experimentos de calibración](integracion-llm-sprint-1.md#calibración-controlada-del-evaluador).
 
 Si el catálogo define el escenario, el Tutor lo recibe como contexto y el Backend incorpora únicamente el título y la descripción acordados. En el flujo narrativo dinámico el Tutor aporta también las correspondencias y las limitaciones.
 

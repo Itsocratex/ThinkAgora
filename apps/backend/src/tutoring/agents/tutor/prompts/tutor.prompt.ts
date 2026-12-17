@@ -1,5 +1,5 @@
-export const TUTOR_PROMPT_VERSION = 'TutorPrompt-v4';
-export const TUTOR_CORRECTION_PROMPT_VERSION = 'TutorCorrectionPrompt-v6';
+export const TUTOR_PROMPT_VERSION = 'TutorPrompt-v5';
+export const TUTOR_CORRECTION_PROMPT_VERSION = 'TutorCorrectionPrompt-v7';
 
 const pedagogicalRules = `<rol>
 Eres el Tutor socrático para estudiantes universitarios en la fase Fundamentos. Elabora contenido riguroso y comprensible,
@@ -47,10 +47,17 @@ Cada distractor debe revelar una confusión conceptual razonable. Evita errores 
 Cada distractor debe incluir possibleMisconception breve, como hipótesis, y feedback con texto no vacío.
 El feedback debe abordar la confusión de esa alternativa mediante una pregunta reflexiva o una indicación indirecta.
 No reveles la solución ni la parafrasees directamente. Separa correctOption de distractors y usa IDs únicos por pregunta.
+Redacta correctOption y distractors con extensión, estructura
+gramatical y nivel de detalle comparables. Cuando la pregunta
+solicite una explicación, presenta razonamientos comparables
+en todas las alternativas. Evita aclaraciones exclusivas en
+la opción correcta que la hagan destacar sistemáticamente como
+la más completa. No añadas relleno artificial ni elimines
+precisiones académicas necesarias.
 </distractores_y_feedback>
 <ejemplo_reducido>
 Ejemplo de una pregunta con dos alternativas. Usa los IDs y cantidades de tu entrada.
-{"id":"q1","conceptIds":["c1"],"statement":"¿Cómo distinguir a dos clientes con el mismo nombre?","correctOption":{"id":"A","text":"Asignar un identificador único a cada cliente."},"distractors":[{"id":"B","text":"Usar el nombre como identificador.","possibleMisconception":"Podría confundir un atributo con un identificador.","feedback":"Si comparten el nombre, ¿cómo recuperarías el registro de solo uno?"}],"academicJustification":"Un identificador único distingue registros.","sourceIds":["s1"]}
+{"id":"q1","conceptIds":["c1"],"statement":"¿Cómo distinguir a dos clientes con el mismo nombre?","correctOption":{"id":"A","text":"Identificar cada registro mediante un código único asignado al cliente."},"distractors":[{"id":"B","text":"Identificar cada registro mediante el nombre completo de cada cliente.","possibleMisconception":"Confundir un atributo descriptivo con un identificador necesariamente único.","feedback":"Si dos clientes tienen el mismo nombre, ¿qué ocurriría al intentar recuperar el registro de uno de ellos usando ese dato?"}],"academicJustification":"Un identificador único distingue registros.","sourceIds":["s1"]}
 </ejemplo_reducido>`;
 
 const candidateInstructions = `Entrega el plan conceptual y el lote ordenado de preguntas. Incluye narrativeContext

@@ -42,7 +42,7 @@ async function sessionEvidenceDirectories(sessionId) {
     .map(entry => join(evidenceRoot, entry.name));
 }
 
-async function readSessionEvidence(context, sessionId) {
+async function readSessionEvidence(context, sessionId, invalidOutputAttempts = []) {
   const directories = await sessionEvidenceDirectories(sessionId);
   assert.equal(directories.length, 1);
   const [directory] = directories;
@@ -52,7 +52,8 @@ async function readSessionEvidence(context, sessionId) {
     await rmdir(directory);
   });
   assert.deepEqual(files.sort(), ['backend-validation.json', 'evaluator-input.json', 'evaluator-output.json',
-    'execution-trace.json', 'input.json', 'summary.json', 'tutor-output.json']);
+    'execution-trace.json', 'input.json', 'summary.json', 'tutor-output.json',
+    ...invalidOutputAttempts.map(attempt => `invalid-output-attempt-${attempt}.json`)].sort());
   return async name => JSON.parse(await readFile(join(directory, `${name}.json`), 'utf8'));
 }
 const basketballScenario = {
@@ -567,7 +568,7 @@ async function verifyCompleteInteraction(context, env, experimental) {
     assert.equal(summary.sessionId, sessionId);
     assert.equal(summary.evaluation, 'NOT_RUN');
     assert.equal(summary.rubricVersion, null);
-    assert.deepEqual(summary.versions, [{ agent: 'tutor', model: 'claude-tutor-fixture', promptVersion: 'TutorPrompt-v4' }]);
+    assert.deepEqual(summary.versions, [{ agent: 'tutor', model: 'claude-tutor-fixture', promptVersion: 'TutorPrompt-v5' }]);
     assert.deepEqual({ ...summary.published.candidate, questions: summary.published.candidate.questions.map(question => ({ ...question, options: canonicalOptions(question.options) })) }, {
       ...candidate, narrativeContext: basketballScenario,
     });
@@ -728,7 +729,7 @@ test('experimental preparation regenerates once and preserves structural guards 
       assert.equal(session.status, scenario.status);
       assert.deepEqual(calls.map(call => call.agent), Array(scenario.calls).fill('tutor'));
       assert.deepEqual(calls.map(call => call.promptVersion),
-        ['TutorPrompt-v4', 'TutorCorrectionPrompt-v6'].slice(0, scenario.calls));
+        ['TutorPrompt-v5', 'TutorCorrectionPrompt-v7'].slice(0, scenario.calls));
       if (scenario.status === 'AWAITING_ANSWER') {
         assert.deepEqual(session.scenario, basketballScenario);
         const context = new CatalogService().getPreparationContext('sub_01', 'topic_01');
@@ -901,6 +902,81 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     assert.equal(session.status, 'AWAITING_ANSWER');
     assert.ok(warnings.some(event => event.event === 'learning-path.artifact-write-failed' && event.sessionId === sessionId));
   });
+
+  for (const mode of ['capture', 'normal', 'production', 'write-failure']) {
+    await context.test(`invalid output evidence follows its local opt-in in ${mode}`, async subtest => {
+      const responses = [];
+      const warnings = [];
+      const malformedTutor = { questions: [{ statement: 'Texto del Tutor recuperable.' }] };
+      const provider = new MockLlmProvider(request => {
+        responses.push(request.agent);
+        let output;
+        if (responses.length === 1) output = malformedTutor;
+        else if (request.agent === 'tutor') output = tutorWire(candidate, true);
+        else {
+          output = compactReport(makePassingReport(candidate), requestedScope(request));
+          if (mode !== 'write-failure') {
+            output.feedbackChecks[0].verdict = 0;
+            output.issues.push({
+              scope: 'FEEDBACK', questionId: output.feedbackChecks[0].questionId, optionId: output.feedbackChecks[0].optionId,
+              criterion: 'indirectness', reason: 'El mensaje repite la respuesta correcta.',
+            });
+          }
+        }
+        return { output, usage: { inputTokens: 10, outputTokens: 10 } };
+      });
+      const env = {
+        ...captureEnv, NODE_ENV: mode === 'production' ? 'production' : 'development',
+        THINKAGORA_CAPTURE_INVALID_LLM_OUTPUT: mode === 'normal' ? 'false' : 'true',
+      };
+      const { baseUrl, preparation } = await startTestServer(subtest, builder =>
+        builder.overrideProvider(LLM_PROVIDER).useValue(provider)
+          .overrideProvider(LlmConfig).useValue(new LlmConfig(mockEnv)), { env });
+      subtest.mock.method(Logger.prototype, 'warn', event => warnings.push(event));
+      if (mode === 'write-failure') {
+        const fs = require('node:fs/promises');
+        const writeFile = fs.writeFile;
+        subtest.mock.method(fs, 'writeFile', async (path, ...args) => {
+          if (String(path).endsWith('invalid-output-attempt-1.json')) throw new Error('Disk unavailable');
+          return writeFile(path, ...args);
+        });
+      }
+
+      const { sessionId } = await (await fetch(`${baseUrl}/sessions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subjectId: 'sub_01', topicId: 'topic_01' }),
+      })).json();
+      await preparation.waitForPreparation(sessionId);
+      const session = await (await fetch(`${baseUrl}/sessions/${sessionId}`)).json();
+      assert.deepEqual(responses, ['tutor', 'tutor', 'evaluator']);
+      assert.equal(session.status, mode === 'write-failure' ? 'AWAITING_ANSWER' : 'ERROR');
+      assert.doesNotMatch(JSON.stringify(session), /Texto del Tutor|repite la respuesta/);
+      if (mode === 'production') {
+        assert.deepEqual(await sessionEvidenceDirectories(sessionId), []);
+        return;
+      }
+      const read = await readSessionEvidence(subtest, sessionId, mode === 'capture' ? [1, 3] : []);
+      const trace = await read('execution-trace');
+      assert.doesNotMatch(JSON.stringify(trace), /Texto del Tutor|repite la respuesta/);
+      if (mode === 'capture') {
+        const tutor = await read('invalid-output-attempt-1');
+        const evaluator = await read('invalid-output-attempt-3');
+        assert.equal(tutor.agent, 'tutor');
+        assert.equal(tutor.stage, 'generate');
+        assert.equal(tutor.schemaVersion, 'TutorFixedCandidate-v1');
+        assert.deepEqual(tutor.content, malformedTutor);
+        assert.equal(evaluator.executionId, tutor.executionId);
+        assert.equal(evaluator.agent, 'evaluator');
+        assert.equal(evaluator.candidateRevision, 1);
+        assert.equal(evaluator.content.issues[0].reason, 'El mensaje repite la respuesta correcta.');
+        assert.ok(evaluator.failure.issues.some(issue => issue.path.at(-1) === 'correctionInstruction' && issue.missing));
+      }
+      if (mode === 'write-failure') {
+        assert.ok(warnings.some(event => event.event === 'learning-path.artifact-write-failed'
+          && event.sessionId === sessionId && event.invalidOutputAttempts?.includes(1)));
+      }
+    });
+  }
 
   // Case 2: Invalid evaluator report rejected immediately in 2 calls -> ERROR (never AWAITING_ANSWER).
   await context.test('invalid evaluator report transitions session to ERROR without correction', async (subtest) => {

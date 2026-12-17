@@ -99,6 +99,11 @@ test('Tutor makes one ordinary call with the versioned system prompt, dynamic in
   assert.match(system.content, /identificador único/);
   assert.match(system.content, /feedback con texto no vacío/);
   assert.match(system.content, /<fuentes_y_evidencia>/);
+  assert.ok(system.content.replace(/\s+/g, ' ').includes(
+    'Redacta correctOption y distractors con extensión, estructura gramatical y nivel de detalle comparables.'));
+  const example = JSON.parse(system.content.split('<ejemplo_reducido>')[1].split('\n').find(line => line.startsWith('{')));
+  assert.equal(example.correctOption.text, 'Identificar cada registro mediante un código único asignado al cliente.');
+  assert.equal(example.distractors[0].text, 'Identificar cada registro mediante el nombre completo de cada cliente.');
   assert.doesNotMatch(system.content, /Variables|Fútbol|Proporciones|Cocina/);
   assert.doesNotMatch(user.content, /<predefined_narrative>/);
   for (const value of [

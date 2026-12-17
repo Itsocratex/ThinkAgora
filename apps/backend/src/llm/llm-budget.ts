@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { LlmError } from './llm-error';
 import type { LlmUsage } from './interfaces/llm-provider';
+import type { InvalidOutputAttempt } from './invalid-output-artifact';
 
 const MAX_CALLS = 4;
 const MAX_RETRIES = 1;
@@ -19,9 +20,17 @@ export class LlmBudget {
   private verification: { timeoutMs: number; maxOutputTokens: number } | undefined;
 
   readonly attempts?: Record<string, unknown>[];
+  readonly invalidOutputs?: InvalidOutputAttempt[];
+  readonly protectedSources: readonly string[];
 
-  constructor(private readonly limits: { timeoutMs: number; maxTokens: number }, captureAttempts = false) {
+  constructor(
+    private readonly limits: { timeoutMs: number; maxTokens: number },
+    captureAttempts = false,
+    invalidOutputSources?: readonly string[],
+  ) {
     if (captureAttempts) this.attempts = [];
+    if (invalidOutputSources && process.env.NODE_ENV !== 'production') this.invalidOutputs = [];
+    this.protectedSources = this.invalidOutputs ? invalidOutputSources ?? [] : [];
   }
 
   remainingMs(): number {

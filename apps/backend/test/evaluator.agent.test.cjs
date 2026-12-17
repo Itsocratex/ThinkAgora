@@ -4,7 +4,6 @@ const { test } = require('node:test');
 const { compactReport, requestedScope } = require('../test-support/evaluation-wire.cjs');
 const { fullEvaluationScope } = require('../dist/tutoring/validators/evaluation-report.validator.js');
 const { Logger } = require('@nestjs/common');
-const { z } = require('zod');
 const { LangChainAdapter } = require('../dist/llm/adapters/langchain.adapter.js');
 const { MockLlmProvider } = require('../dist/llm/adapters/mock-llm.provider.js');
 const { LlmConfig } = require('../dist/llm/config/llm.config.js');
@@ -14,10 +13,7 @@ const { EvaluatorAgent } = require('../dist/tutoring/agents/evaluator/evaluator.
 const { EvaluatorInputError } = require('../dist/tutoring/agents/evaluator/evaluator.input.js');
 const { normalizeEvaluationOutput } = require('../dist/tutoring/agents/evaluator/evaluator.output.js');
 const { EVALUATOR_PROMPT_VERSION } = require('../dist/tutoring/agents/evaluator/prompts/evaluator.prompt.js');
-const {
-  RUBRIC_VERSION,
-  evaluationResultSchema,
-} = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
+const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 
 const input = {
   subject: 'Matemáticas',
@@ -150,7 +146,10 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
   assert.match(system.content, /única respuesta correcta defendible/);
   assert.match(system.content, /aplicaciones sencillas propias de Fundamentos/);
   assert.match(system.content, /posiciones correctas por sí solas no justifican un 0/);
-  assert.match(system.content, /pista que permite acertar sin comprender el concepto/);
+  assert.ok(system.content.replace(/\s+/g, ' ').includes(
+    'Una diferencia de extensión entre alternativas no constituye por sí sola un defecto bloqueante.'));
+  assert.match(system.content, /incompatibilidad gramatical/);
+  assert.match(system.content, /indirectness: orienta sin revelar ni parafrasear la respuesta correcta/);
   assert.match(system.content, /diagnosticPrudence/);
   assert.doesNotMatch(system.content, /suggestions/);
   assert.match(system.content, /omite completamente la propiedad targets/);
@@ -292,34 +291,82 @@ test('Evaluator propagates exhausted shared budget without calling the provider'
   assert.equal(calls.length, 0);
 });
 
-test('LangChainAdapter sends the explicit EvaluationResult JSON Schema to Anthropic tool_use', async (context) => {
+test('Anthropic native schema requires correctionInstruction in every scope and keeps invalid reports blocked', async (context) => {
   context.mock.method(Logger.prototype, 'log', () => {});
-  const seenSchemas = [];
-  const report = makeReport();
+  const seenBodies = [];
+  const legacy = makeReport();
+  legacy.questionChecks[0].criteria.clarity = 0;
+  legacy.feedbackChecks[0].criteria.indirectness = 0;
+  legacy.globalChecks.coverage = 0;
+  const reason = 'El feedback revela la solución del distractor.';
+  const instruction = 'Formular una pregunta indirecta.';
+  legacy.issues.push(
+    { scope: 'QUESTION', questionId: 'q1', criterion: 'clarity', reason: 'Enunciado ambiguo.', correctionInstruction: instruction },
+    { scope: 'FEEDBACK', questionId: 'q1', optionId: 'B', criterion: 'indirectness', reason, correctionInstruction: instruction },
+    { scope: 'GLOBAL', criterion: 'coverage', reason: 'Concepto omitido.', correctionInstruction: instruction },
+  );
+  const report = compactReport(legacy, fullEvaluationScope(candidate));
+  const missing = structuredClone(report);
+  const privateExcerpt = 'Jaguar violeta guarda las fichas cifradas durante la noche';
+  missing.issues[1].reason += ` ${privateExcerpt.toUpperCase()} sk-ant-private-fixture-123456789`;
+  delete missing.issues[1].correctionInstruction;
+  const inconsistent = structuredClone(report);
+  inconsistent.feedbackChecks[0].verdict = 1;
+  const malformed = '{"issues":[{"reason":"Hallazgo recuperable del modelo."}';
+  const unsafe = '{"issues":[{"reason":"<thinking>contenido reservado</thinking>"}';
+  const bodies = [JSON.stringify(report), JSON.stringify(missing), JSON.stringify(inconsistent), malformed, unsafe];
   const fetch = context.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(new URL(url).origin, 'https://api.anthropic.com');
     const body = JSON.parse(init.body);
-    assert.equal(body.model, mockEnv.LLM_EVALUATOR_MODEL);
-    const [tool] = body.tools;
-    seenSchemas.push(tool.input_schema);
+    seenBodies.push(body);
     return Response.json({
-      id: 'msg_eval_fixture', type: 'message', role: 'assistant', model: mockEnv.LLM_EVALUATOR_MODEL,
-      content: [{ id: 'tool_eval_fixture', type: 'tool_use', name: tool.name, input: compactReport(report, fullEvaluationScope(candidate)) }],
-      stop_reason: 'tool_use', stop_sequence: null,
+      id: 'msg_eval_fixture', type: 'message', role: 'assistant', model: 'claude-sonnet-4-6',
+      content: [{ type: 'thinking', thinking: 'hidden provider reasoning', signature: 'fixture' },
+        { type: 'text', text: bodies[seenBodies.length - 1] }],
+      stop_reason: 'end_turn', stop_sequence: null,
       usage: { input_tokens: 15, output_tokens: 25 },
     });
   });
 
-  const config = new LlmConfig({ ...mockEnv, ANTHROPIC_API_KEY: 'fixture-only' });
+  const config = new LlmConfig({ ...mockEnv, LLM_EVALUATOR_MODEL: 'claude-sonnet-4-6',
+    LLM_EVALUATOR_TIMEOUT_MS: '10000', ANTHROPIC_API_KEY: 'fixture-only' });
   const llm = new LlmService(new LangChainAdapter(config), config);
   const evaluator = new EvaluatorAgent(llm);
 
   const result = await evaluator.evaluateLearningPath(input, candidate, llm.createBudget());
-  assert.deepEqual(result, compactReport(report, fullEvaluationScope(candidate)));
-  assert.equal(fetch.mock.callCount(), 1);
-  assert.deepEqual(seenSchemas[0], z.toJSONSchema(evaluationResultSchema, { io: 'input' }));
-  assert.equal(seenSchemas[0].properties.questionChecks.items.properties.criteria, undefined);
-  assert.deepEqual(seenSchemas[0].properties.questionChecks.items.properties.verdict.enum, [0, 1]);
+  assert.deepEqual(result, report);
+  const body = seenBodies[0];
+  assert.equal(body.model, 'claude-sonnet-4-6');
+  assert.ok(!body.tools?.length);
+  assert.equal(body.output_config.format.type, 'json_schema');
+  const schema = body.output_config.format.schema;
+  assert.equal(schema.additionalProperties, false);
+  const variants = schema.properties.issues.items.anyOf;
+  assert.deepEqual(variants.map(({ properties }) => properties.scope.const), ['QUESTION', 'FEEDBACK', 'GLOBAL']);
+  for (const variant of variants) {
+    assert.ok(variant.required.includes('correctionInstruction'));
+    assert.equal(variant.properties.correctionInstruction.type, 'string');
+    assert.equal(variant.additionalProperties, false);
+  }
+  assert.ok(!variants[2].required.includes('targets'));
+  const budget = llm.createBudget(true, [privateExcerpt]);
+  for (let index = 0; index < 4; index++) {
+    await assert.rejects(evaluator.evaluateLearningPath(input, candidate, budget), { code: 'INVALID_OUTPUT' });
+  }
+  assert.equal(fetch.mock.callCount(), 5);
+  const [schemaFailure, crossCheck, parsing, omitted] = budget.invalidOutputs;
+  assert.deepEqual(budget.invalidOutputs.map(record => record.attempt), [1, 2, 3, 4]);
+  assert.equal(schemaFailure.schemaVersion, 'EvaluationReport-v2');
+  assert.equal(schemaFailure.candidateRevision, 1);
+  assert.equal(schemaFailure.failure.issues[0].missing, true);
+  assert.match(schemaFailure.content.issues[1].reason, /El feedback revela la solución del distractor/);
+  assert.equal(Object.hasOwn(schemaFailure.content.issues[1], 'correctionInstruction'), false);
+  assert.equal(crossCheck.failure.stage, 'cross_checks');
+  assert.equal(parsing.failure.reason, 'INVALID_STRUCTURED_JSON');
+  assert.equal(parsing.content, malformed);
+  assert.equal(omitted.omissionReason, 'UNSAFE_CONTENT');
+  assert.doesNotMatch(JSON.stringify(budget.invalidOutputs), /sk-ant|JAGUAR|hidden provider reasoning|contenido reservado/);
+  assert.doesNotMatch(JSON.stringify(budget.attempts), /Hallazgo recuperable|El feedback revela/);
 });
 
 test('H-01: normalizes targets: null exclusively on GLOBAL issues without mutating the provider response', async (context) => {

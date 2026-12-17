@@ -82,7 +82,8 @@ export class LearningPathGraph {
     if (!parsed.success) return errorResult('INVALID_INPUT');
 
     try {
-      const budget = this.llm.createBudget(Boolean(evidence));
+      const budget = this.llm.createBudget(Boolean(evidence), evidence?.captureInvalidOutput
+        ? parsed.data.academicContext.sources.map(({ content }) => content) : undefined);
       if (evidence) evidence.budget = budget;
       const state = await this.graph.invoke({
         input: parsed.data,
@@ -229,6 +230,7 @@ export class LearningPathGraph {
           state.evidence?.evaluationInputs.push(evaluationScope);
           const report = await evaluator.evaluate(
             structuredClone(state.input), structuredClone(state.candidate), state.budget, structuredClone(evaluationScope),
+            state.correctionRounds === 0 ? 'evaluate' : 'reevaluate',
           );
           return { evaluationScope, report: { candidateRevision: state.candidateRevision, report } };
         } catch (error) {
@@ -323,7 +325,7 @@ export class LearningPathGraph {
           const correct = () => {
             stage = 'correct';
             this.llm.assertCanGenerate('tutor', state.budget);
-            return tutor.correct(structuredClone(correction), state.budget);
+            return tutor.correct(structuredClone(correction), state.budget, state.candidateRevision || undefined);
           };
           if (!pedagogical) state.budget.allowStructuralRecovery();
           const output = await (pedagogical ? this.llm.verifyAfterCorrection(state.budget, correct) : correct());
