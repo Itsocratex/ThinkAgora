@@ -16,7 +16,7 @@ test('CP12 · D3-R3 · CA-03.1 · Recuperar la preparación y la carga del escen
     await page.context().setOffline(true);
     await iniciarSesion(page, 'CP12');
     // El prototipo no define estos textos: ajustar cuando #70 esté integrada.
-    await expect(page.getByRole('heading', { name: /No fue posible preparar/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: /No pudimos crear la sesión|No fue posible preparar/ })).toBeVisible({ timeout: 30_000 });
     await captura(page, info, 'p1-error');
     await page.context().setOffline(false);
     await page.getByRole('button', { name: 'Reintentar' }).click();
