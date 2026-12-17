@@ -22,7 +22,9 @@ export class LangChainAdapter implements LlmProvider {
     options: Parameters<LlmProvider['generateStructured']>[1],
   ): Promise<LlmProviderResponse> {
     const { diagnostics, inspectHttp } = options;
-    const mechanism = LangChainAdapter.structuredOutput;
+    const mechanism = request.structuredOutput === 'jsonSchema'
+      ? { method: 'jsonSchema', includeRaw: true } as const
+      : LangChainAdapter.structuredOutput;
     if (diagnostics) diagnostics.structuredOutput = mechanism;
 
     let schema: Record<string, unknown>;
@@ -67,12 +69,18 @@ export class LangChainAdapter implements LlmProvider {
       const { raw, parsed } = await AsyncLocalStorageProviderSingleton.runWithConfig(
         { callbacks: [] },
         () => model.withStructuredOutput(schema, {
-          name: mechanism.toolName, method: mechanism.method, includeRaw: mechanism.includeRaw,
+          ...(mechanism.method === 'functionCalling' ? { name: mechanism.toolName } : {}),
+          method: mechanism.method, includeRaw: mechanism.includeRaw,
         })
           .invoke(requestMessages, { signal: options.signal, callbacks: [] }),
       );
       const usage = isAIMessage(raw) ? raw.usage_metadata : undefined;
       const metadata = raw.response_metadata as { model?: unknown; stop_reason?: string };
+      let output: unknown = parsed;
+      if (mechanism.method === 'jsonSchema' && isAIMessage(raw)) {
+        // Read the complete JSON response rather than accepting partial JSON repaired by a parser.
+        try { output = JSON.parse(raw.text); } catch { output = raw.text; }
+      }
       if (diagnostics) {
         diagnostics.completion = {
           messageId: raw.id && /^msg_[a-zA-Z0-9_-]{1,120}$/.test(raw.id) ? raw.id : undefined,
@@ -80,7 +88,7 @@ export class LangChainAdapter implements LlmProvider {
         };
         if (parsed == null) {
           const toolCall = isAIMessage(raw) ? raw.tool_calls?.[0] : undefined;
-          diagnostics.parsingFailure = toolCall ? 'PARSED_OUTPUT_MISSING' : 'NO_TOOL_CALL';
+          diagnostics.parsingFailure = mechanism.method === 'jsonSchema' || toolCall ? 'PARSED_OUTPUT_MISSING' : 'NO_TOOL_CALL';
           if (isAIMessage(raw) && raw.invalid_tool_calls?.length) {
             diagnostics.parsingFailure = 'INVALID_TOOL_ARGUMENTS';
           }
@@ -94,7 +102,7 @@ export class LangChainAdapter implements LlmProvider {
         }
       }
       return {
-        output: parsed,
+        output,
         usage: usage && { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens },
         model: typeof metadata.model === 'string' ? metadata.model : options.model,
         finishReason: typeof metadata.stop_reason === 'string'

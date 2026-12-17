@@ -18,7 +18,7 @@ export const learningPathInputSchema = z.strictObject({
   optionsPerQuestion: z.number().int().min(2),
 });
 
-const questionSchema = z.strictObject({
+export const questionSchema = z.strictObject({
   id: text,
   conceptIds: ids,
   statement: text,
@@ -33,17 +33,21 @@ const questionSchema = z.strictObject({
   sourceIds: ids,
 });
 
+const narrativeFields = {
+  title: text,
+  description: text,
+  mappings: z.array(z.strictObject({ academicConcept: text, narrativeElement: text })).min(1),
+  limitations: z.array(text),
+};
+
+export const generatedNarrativeSchema = z.strictObject(narrativeFields);
+
 export const learningPathCandidateSchema = z.strictObject({
   conceptualPlan: z.strictObject({
     prioritizationRationale: text,
     concepts: z.array(z.strictObject({ id: text, concept: text, objective: text })).min(1),
   }),
-  narrativeContext: z.strictObject({
-    title: text,
-    description: text,
-    mappings: z.array(z.strictObject({ academicConcept: text, narrativeElement: text })).min(1),
-    limitations: z.array(text),
-  }),
+  narrativeContext: generatedNarrativeSchema.partial({ mappings: true, limitations: true }),
   questions: z.array(questionSchema).min(1),
 });
 

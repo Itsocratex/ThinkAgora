@@ -1,9 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { LlmBudget } from '../../../llm/llm-budget';
+import type { LlmMessage } from '../../../llm/interfaces/llm-provider';
 import type { LlmAttemptDiagnostic } from '../../../llm/llm-diagnostics';
 import { LlmService } from '../../../llm/llm.service';
 import type { LearningPathCollaborators } from '../../graphs/learning-path/learning-path.collaborators';
-import { tutorCandidateOutputFor, tutorCorrectionOutput } from './tutor.output';
+import {
+  placeTutorQuestion, placeTutorQuestions, tutorCandidateOutput, tutorCorrectionOutput, tutorFixedCandidateOutput,
+} from './tutor.output';
 import type {
   CorrectionInput,
   CorrectionOutput,
@@ -35,31 +38,46 @@ export class TutorAgent implements GraphTutor {
   generateLearningPath(
     input: LearningPathInput, budget: LlmBudget, diagnostics?: LlmAttemptDiagnostic[],
   ): Promise<LearningPathCandidate> {
-    return this.llm.generateStructured({
-      agent: 'tutor',
-      promptVersion: TUTOR_PROMPT_VERSION,
-      ...tutorCandidateOutputFor(input.predefinedNarrative),
-      messages: [
-        { role: 'system', content: TUTOR_PROMPT },
-        { role: 'user', content: generationMessage(input) },
-      ],
-    }, budget, diagnostics);
+    return this.generateCandidate(input, TUTOR_PROMPT_VERSION, [
+      { role: 'system', content: TUTOR_PROMPT },
+      { role: 'user', content: generationMessage(input) },
+    ], budget, diagnostics);
   }
 
-  correctLearningPath(
+  async correctLearningPath(
     input: CorrectionInput, budget: LlmBudget, diagnostics?: LlmAttemptDiagnostic[],
   ): Promise<CorrectionOutput> {
     const messages = [
       { role: 'system' as const, content: TUTOR_CORRECTION_PROMPT },
       { role: 'user' as const, content: correctionMessage(input) },
     ];
-    const request = { agent: 'tutor' as const, promptVersion: TUTOR_CORRECTION_PROMPT_VERSION, messages };
-
     if (input.mode === 'TARGETED') {
-      return this.llm.generateStructured({ ...request, ...tutorCorrectionOutput }, budget, diagnostics);
+      const output = await this.llm.generateStructured({
+        agent: 'tutor', structuredOutput: 'jsonSchema', promptVersion: TUTOR_CORRECTION_PROMPT_VERSION,
+        messages, ...tutorCorrectionOutput,
+      }, budget, diagnostics);
+      return { questionReplacements: output.questionReplacements.map(question => {
+        const previous = input.candidate.questions.find(item => item.id === question.id);
+        const correctPosition = previous?.options.findIndex(({ id }) => id === previous.correctOptionId) ?? 0;
+        return placeTutorQuestion(question, Math.max(0, correctPosition), previous?.options);
+      }) };
     }
-    return this.llm.generateStructured({
-      ...request, ...tutorCandidateOutputFor(input.learningPathInput.predefinedNarrative),
-    }, budget, diagnostics);
+    return this.generateCandidate(input.learningPathInput, TUTOR_CORRECTION_PROMPT_VERSION, messages, budget, diagnostics);
+  }
+
+  private async generateCandidate(
+    input: LearningPathInput, promptVersion: string, messages: LlmMessage[],
+    budget: LlmBudget, diagnostics?: LlmAttemptDiagnostic[],
+  ): Promise<LearningPathCandidate> {
+    const request = { agent: 'tutor' as const, structuredOutput: 'jsonSchema' as const, promptVersion, messages };
+    if (input.predefinedNarrative) {
+      const output = await this.llm.generateStructured({ ...request, ...tutorFixedCandidateOutput }, budget, diagnostics);
+      return {
+        ...output, narrativeContext: { ...input.predefinedNarrative },
+        questions: placeTutorQuestions(output.questions, input.optionsPerQuestion),
+      };
+    }
+    const output = await this.llm.generateStructured({ ...request, ...tutorCandidateOutput }, budget, diagnostics);
+    return { ...output, questions: placeTutorQuestions(output.questions, input.optionsPerQuestion) };
   }
 }

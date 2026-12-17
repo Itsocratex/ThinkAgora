@@ -3,13 +3,15 @@ import type {
   LearningPathInput,
 } from '../../../graphs/learning-path/learning-path.contracts';
 
-function escapeXml(value: string): string {
+function escapeXmlText(value: string): string {
   return value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
+    .replaceAll('>', '&gt;');
+}
+
+function escapeXml(value: string): string {
+  return escapeXmlText(value).replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 }
 
 function inputXml(input: LearningPathInput): string {
@@ -20,7 +22,7 @@ function inputXml(input: LearningPathInput): string {
 <predefined_narrative>
 <title>${escapeXml(predefinedNarrative.title)}</title>
 <description>${escapeXml(predefinedNarrative.description)}</description>
-<requirement>Usa este escenario obligatorio y conserva literalmente su título y descripción. Genera preguntas y correspondencias conceptuales coherentes con la situación. Prioriza comprender cómo se guardan, consultan y actualizan los datos sin convertir el recorrido en ejercicios aritméticos.</requirement>
+<requirement>Usa este escenario obligatorio como contexto de las preguntas. El Backend lo incorpora al recorrido. Omite narrativeContext en la salida.</requirement>
 </predefined_narrative>` : '';
   return `<learning_context>
 <subject>${escapeXml(input.subject)}</subject>
@@ -47,6 +49,6 @@ export function correctionMessage(input: CorrectionInput): string {
   return `${inputXml(learningPathInput)}
 <datos_de_correccion>
 <modo>${escapeXml(mode)}</modo>
-<detalle_json>${escapeXml(JSON.stringify(context))}</detalle_json>
+<detalle_json>${escapeXmlText(JSON.stringify(context))}</detalle_json>
 </datos_de_correccion>`;
 }

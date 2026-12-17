@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { tutorWire } = require('../test-support/tutor-wire.cjs');
 
 const backend = path.resolve(__dirname, '..');
 const fixturePath = path.join(backend, 'experiments', 'fixtures', 'variables-fundamentos.md');
@@ -33,7 +34,7 @@ if (process.env.TUTOR_EXPERIMENT_HARNESS) {
     const provider = new MockLlmProvider(async () => {
       stats.providerCalls++;
       if (config.throwError) throw new Error('provider unavailable');
-      return { output: config.response, usage: { inputTokens: 4, outputTokens: 6 } };
+      return { output: tutorWire(config.response), usage: { inputTokens: 4, outputTokens: 6 } };
     });
     return { tutor: new TutorAgent(new LlmService(provider, new LlmConfig(env))), close: async () => {} };
   };
@@ -118,6 +119,12 @@ function execute(context, { scenario, response, throwError = false, baseline, ex
 }
 
 const baselineOf = (output, scenario = 'T01') => ({ scenario, status: 'COMPLETED', fixtureSha256: fixtureHash, output });
+const sortCandidateOptions = ({ questions, ...candidate }) => ({
+  ...candidate,
+  questions: questions.map(question => ({
+    ...question, options: [...question.options].sort((a, b) => a.id.localeCompare(b.id)),
+  })),
+});
 
 // ---- Regression tests ----
 test('T01 with 1 question and 2 options keeps the JSON, ends FAILED and exits non-zero', (context) => {
@@ -126,7 +133,7 @@ test('T01 with 1 question and 2 options keeps the JSON, ends FAILED and exits no
   assert.notEqual(exitCode, 0);
   assert.equal(exitCode, runner.EXIT.FAILED);
   assert.equal(result.status, 'FAILED');
-  assert.deepEqual(result.output, response);
+  assert.deepEqual(sortCandidateOptions(result.output), response);
   assert.equal(result.structure.schemaAccepted, true);
   assert.equal(result.structure.configuredCountsMatch, false);
   assert.deepEqual(result.validation.counts.expected, { questionCount: 6, optionsPerQuestion: 4 });
@@ -223,7 +230,11 @@ test('a Zod-valid response that breaks an experimental assertion is never COMPLE
     assert.equal(result.structure.schemaAccepted, true, JSON.stringify(item.response).slice(0, 80));
     assert.equal(result.status, 'FAILED', JSON.stringify(item.response).slice(0, 120));
     assert.equal(exitCode, runner.EXIT.FAILED);
-    assert.deepEqual(result.output, item.response);
+    if (item.scenario === 'T01') {
+      assert.deepEqual(sortCandidateOptions(result.output), item.response);
+    } else {
+      assert.deepEqual(result.output, item.response);
+    }
   }
 });
 

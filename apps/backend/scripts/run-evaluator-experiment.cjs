@@ -692,11 +692,20 @@ async function createExperimentRuntime({
   const defaultResponder = async (arg) => {
     const request = arg && arg.request ? arg.request : arg;
     if (request.agent === 'tutor') {
+      const { questions, narrativeContext, ...candidate } = buildDefaultSimulatedCandidate(learningPathInputForMock);
       return {
-        output: buildDefaultSimulatedCandidate(learningPathInputForMock),
+        output: {
+          ...candidate,
+          ...(!learningPathInputForMock.predefinedNarrative ? { narrativeContext } : {}),
+          questions: questions.map(({ options, correctOptionId, ...question }) => ({
+            ...question,
+            correctOption: options.find(option => option.id === correctOptionId),
+            distractors: options.filter(option => option.id !== correctOptionId),
+          })),
+        },
         model: tutorCfg.model,
         usage: { inputTokens: 120, outputTokens: 240 },
-        finishReason: 'tool_use',
+        finishReason: 'end_turn',
       };
     }
     const receivedCandidate = extractCandidateFromEvaluatorUserMessage(request.messages[1].content);

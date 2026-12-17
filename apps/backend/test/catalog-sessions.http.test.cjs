@@ -16,6 +16,15 @@ const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.re
 const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
 
+const { tutorWire } = require('../test-support/tutor-wire.cjs');
+
+function mockSessionLlm(respond) {
+  return new MockLlmProvider(async (request, options) => {
+    const response = await respond(request, options);
+    return request.agent === 'tutor' ? { ...response, output: tutorWire(response.output, true) } : response;
+  });
+}
+const canonicalOptions = options => [...options].sort((a, b) => a.id.localeCompare(b.id));
 const evidenceRoot = join(__dirname, '..', '.artifacts', 'generated-sessions');
 const captureEnv = { NODE_ENV: 'development', THINKAGORA_CAPTURE_SESSION_EVIDENCE: 'true' };
 
@@ -283,7 +292,7 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
   let releaseTutor;
   const tutorGate = new Promise((resolve) => { releaseTutor = resolve; });
 
-  const provider = new MockLlmProvider(async (request) => {
+  const provider = mockSessionLlm(async (request) => {
     llmCalls.push({ agent: request.agent, userMessage: request.messages[1].content });
     if (request.agent === 'tutor') {
       await tutorGate;
@@ -379,7 +388,7 @@ test('HTTP POST /sessions/:sessionId/answers records exactly one answer and retu
   const candidate = makeSixQuestionCandidate();
   const report = makePassingReport(candidate);
   const llmCalls = [];
-  const provider = new MockLlmProvider(async ({ agent }) => {
+  const provider = mockSessionLlm(async ({ agent }) => {
     llmCalls.push(agent);
     return { output: agent === 'tutor' ? candidate : report, usage: { inputTokens: 10, outputTokens: 10 } };
   });
@@ -451,7 +460,7 @@ test('HTTP POST /sessions/:sessionId/answers records exactly one answer and retu
         answer,
         feedback,
       });
-      assert.deepEqual(confirmed.currentQuestion.options, candidate.questions[0].options.map(({ id, text }) => ({ id, text })));
+      assert.deepEqual(canonicalOptions(confirmed.currentQuestion.options), candidate.questions[0].options.map(({ id, text }) => ({ id, text })));
       assert.doesNotMatch(JSON.stringify(confirmed), /correctOptionId|academicJustification|possibleMisconception|q_02|variables-001|rubricVersion|eliges C/);
       assertStored(before, answer, feedback);
 
@@ -526,7 +535,7 @@ async function verifyCompleteInteraction(context, env, experimental) {
   const report = makePassingReport(candidate);
   const calls = [];
   const logs = [];
-  const provider = new MockLlmProvider(async ({ agent }) => {
+  const provider = mockSessionLlm(async ({ agent }) => {
     calls.push(agent);
     if (experimental) assert.equal(agent, 'tutor');
     return { output: agent === 'tutor' ? candidate : report, usage: { inputTokens: 10, outputTokens: 10 } };
@@ -554,9 +563,9 @@ async function verifyCompleteInteraction(context, env, experimental) {
     assert.equal(summary.sessionId, sessionId);
     assert.equal(summary.evaluation, 'NOT_RUN');
     assert.equal(summary.rubricVersion, null);
-    assert.deepEqual(summary.versions, [{ agent: 'tutor', model: 'claude-tutor-fixture', promptVersion: 'TutorPrompt-v3' }]);
-    assert.deepEqual(summary.published.candidate, {
-      ...candidate, narrativeContext: { ...candidate.narrativeContext, ...basketballScenario },
+    assert.deepEqual(summary.versions, [{ agent: 'tutor', model: 'claude-tutor-fixture', promptVersion: 'TutorPrompt-v4' }]);
+    assert.deepEqual({ ...summary.published.candidate, questions: summary.published.candidate.questions.map(question => ({ ...question, options: canonicalOptions(question.options) })) }, {
+      ...candidate, narrativeContext: basketballScenario,
     });
     assert.deepEqual(await read('evaluator-output'), { evaluation: 'NOT_RUN', reports: [] });
     const { metrics } = await read('execution-trace');
@@ -594,14 +603,18 @@ async function verifyCompleteInteraction(context, env, experimental) {
   assert.deepEqual(snapshot(), stored);
 
   const responses = [];
+  const correctPositions = Array(4).fill(0);
   for (const [index, question] of candidate.questions.entries()) {
     assert.equal(session.status, 'AWAITING_ANSWER');
-    assert.deepEqual(session.currentQuestion, {
+    assert.deepEqual({ ...session.currentQuestion, options: canonicalOptions(session.currentQuestion.options) }, {
       id: question.id, statement: question.statement, options: question.options.map(({ id, text }) => ({ id, text })),
     });
     assert.deepEqual(session.progress, {
       currentQuestion: index + 1, answeredQuestions: index, totalQuestions: candidate.questions.length,
     });
+    const correctPosition = session.currentQuestion.options.findIndex(option => option.id === question.correctOptionId);
+    assert.ok(correctPosition >= 0);
+    correctPositions[correctPosition]++;
     const answerResult = await postAnswer(baseUrl, sessionId, { questionId: question.id, optionId: index % 2 ? 'B' : 'A' });
     assert.equal(answerResult.status, 200);
     const confirmed = await answerResult.json();
@@ -650,6 +663,7 @@ async function verifyCompleteInteraction(context, env, experimental) {
   }
 
   assert.equal(session.status, 'COMPLETED');
+  assert.deepEqual(correctPositions.sort(), [1, 1, 2, 2]);
   assert.equal(session.currentQuestion, null);
   assert.deepEqual(session.progress, { currentQuestion: null, answeredQuestions: responses.length, totalQuestions: responses.length });
   stored = snapshot();
@@ -673,12 +687,9 @@ test('production keeps the Evaluator active even with the experimental flag enab
 
 test('experimental preparation regenerates once and preserves structural guards and LLM limits', async (context) => {
   const candidate = makeSixQuestionCandidate();
-  const candidateWithBlankScenarioText = {
-    ...candidate, narrativeContext: { ...candidate.narrativeContext, title: '', description: ' ' },
-  };
   const invalidStructure = { ...candidate, questions: candidate.questions.slice(1) };
   for (const scenario of [
-    { name: 'invalid schema then valid regeneration', outputs: [{}, candidateWithBlankScenarioText], calls: 2, status: 'AWAITING_ANSWER' },
+    { name: 'invalid schema then valid regeneration', outputs: [{}, candidate], calls: 2, status: 'AWAITING_ANSWER', capture: true },
     { name: 'second structurally invalid candidate', outputs: [invalidStructure, invalidStructure], calls: 2, status: 'ERROR', capture: true },
     { name: 'shared token budget blocks regeneration', outputs: [{}], maxTokens: '30', calls: 1, status: 'ERROR' },
     { name: 'regeneration inherits the shared deadline', outputs: [{}], timeout: '250', calls: 2, status: 'ERROR' },
@@ -686,7 +697,7 @@ test('experimental preparation regenerates once and preserves structural guards 
     await context.test(scenario.name, async (subtest) => {
       const calls = [];
       let regenerationSignal;
-      const provider = new MockLlmProvider(({ agent, promptVersion, messages }, options) => {
+      const provider = mockSessionLlm(({ agent, promptVersion, messages }, options) => {
         calls.push({ agent, promptVersion, messages });
         if (scenario.timeout && calls.length === 2) {
           assert.ok(options.timeoutMs <= Number(scenario.timeout));
@@ -713,7 +724,7 @@ test('experimental preparation regenerates once and preserves structural guards 
       assert.equal(session.status, scenario.status);
       assert.deepEqual(calls.map(call => call.agent), Array(scenario.calls).fill('tutor'));
       assert.deepEqual(calls.map(call => call.promptVersion),
-        ['TutorPrompt-v3', 'TutorCorrectionPrompt-v4'].slice(0, scenario.calls));
+        ['TutorPrompt-v4', 'TutorCorrectionPrompt-v5'].slice(0, scenario.calls));
       if (scenario.status === 'AWAITING_ANSWER') {
         assert.deepEqual(session.scenario, basketballScenario);
         const context = new CatalogService().getPreparationContext('sub_01', 'topic_01');
@@ -744,10 +755,17 @@ test('experimental preparation regenerates once and preserves structural guards 
       if (scenario.capture) {
         const read = await readSessionEvidence(subtest, sessionId);
         const summary = await read('summary');
-        assert.equal(summary.status, 'ERROR');
+        assert.equal(summary.status, scenario.status === 'ERROR' ? 'ERROR' : 'EXPERIMENTAL');
         assert.equal(summary.evaluation, 'NOT_RUN');
-        assert.equal(summary.published, null);
-        assert.equal((await read('tutor-output')).revisions.length, 2);
+        if (scenario.status === 'ERROR') {
+          assert.equal(summary.published, null);
+          assert.equal((await read('tutor-output')).revisions.length, 2);
+        } else {
+          const { attempts } = await read('execution-trace');
+          assert.equal(attempts[0].outcome, 'INVALID_OUTPUT');
+          assert.deepEqual(attempts[0].outputSkeleton, { type: 'object', unknownProperties: 0, fields: {} });
+          assert.equal(attempts[1].outcome, 'OK');
+        }
       }
     });
   }
@@ -771,7 +789,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
   };
 
   // Case 1: Targeted correction allowed -> re-evaluated -> AWAITING_ANSWER in 4 calls.
-  await context.test('targeted question correction normalizes the correct option and publishes after reevaluation', async (subtest) => {
+  await context.test('targeted question correction preserves the correct position and publishes after reevaluation', async (subtest) => {
     const calls = [];
     let tutorCalls = 0;
     const questionReport = makePassingReport(candidate);
@@ -782,12 +800,11 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     });
     const replacement = structuredClone(candidate.questions[0]);
     replacement.statement = '¿Qué valor cambia en el marcador al anotar una canasta?';
-    const correct = replacement.options.find(option => option.id === replacement.correctOptionId);
-    correct.feedback = '';
-    correct.possibleMisconception = ' \t ';
+
+
     const evalReports = [questionReport, makePassingReport(candidate)];
     evalReports[1].suggestions.push('sk-ant-example-secret-for-test');
-    const provider = new MockLlmProvider(async (request) => {
+    const provider = mockSessionLlm(async (request) => {
       calls.push(request.agent);
       if (request.agent === 'tutor') {
         tutorCalls++;
@@ -829,6 +846,11 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     assert.deepEqual(input.sources.map(({ sourceId }) => sourceId), ['variables-001']);
     assert.deepEqual(Object.keys(input.sources[0]), ['sourceId', 'sha256']);
     assert.deepEqual(revisions.map(item => item.candidateRevision), [1, 2]);
+    const correctPositions = revisions.map(({ candidate }) => {
+      const question = candidate.questions[0];
+      return question.options.findIndex(option => option.id === question.correctOptionId);
+    });
+    assert.equal(correctPositions[0], correctPositions[1]);
     assert.equal(correctionOutputs.length, 1);
     assert.equal(correctionOutputs[0].baseRevision, 1);
     assert.deepEqual(correctionOutputs[0].questionReplacements, [revisions[1].candidate.questions[0]]);
@@ -841,7 +863,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
 
   await context.test('failure to write local evidence preserves the published HTTP session', async (subtest) => {
     const warnings = [];
-    const provider = new MockLlmProvider(({ agent }) => ({
+    const provider = mockSessionLlm(({ agent }) => ({
       output: agent === 'tutor' ? candidate : makePassingReport(candidate),
       usage: { inputTokens: 10, outputTokens: 10 },
     }));
@@ -875,7 +897,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     const logs = [];
     const incompleteReport = makePassingReport(candidate);
     incompleteReport.questionChecks.pop();
-    const provider = new MockLlmProvider(async (request) => {
+    const provider = mockSessionLlm(async (request) => {
       calls.push(request.agent);
       return {
         output: request.agent === 'tutor' ? candidate : incompleteReport,
@@ -917,7 +939,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     let now = 0;
     subtest.mock.method(performance, 'now', () => now);
     const attempts = [];
-    const provider = new MockLlmProvider(({ agent }, { timeoutMs }) => {
+    const provider = mockSessionLlm(({ agent }, { timeoutMs }) => {
       attempts.push({ agent, timeoutMs });
       if (agent === 'tutor') {
         now = 80;
@@ -961,7 +983,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
       });
       return report;
     };
-    const provider = new MockLlmProvider(async (request) => {
+    const provider = mockSessionLlm(async (request) => {
       calls.push(request.agent);
       if (request.agent === 'tutor') {
         tutorCalls++;
@@ -1008,7 +1030,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
   // Case 4: An isolated initial feedback defect publishes with deterministic fallback.
   await context.test('one initial feedback defect publishes with fallback in two calls', async (subtest) => {
     const calls = [];
-    const provider = new MockLlmProvider(async (request) => {
+    const provider = mockSessionLlm(async (request) => {
       calls.push(request.agent);
       return {
         output: request.agent === 'tutor' ? candidate : makeFeedbackDefectReport(),
@@ -1033,9 +1055,9 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     assert.deepEqual(calls, ['tutor', 'evaluator']);
 
     const stored = moduleRef.get(SESSION_REPOSITORY).findById(sessionId);
-    assert.equal(stored.learningPath.questions[0].options[1].feedback.type, 'FALLBACK');
-    assert.equal(stored.learningPath.questions[0].options[1].feedback.text, DETERMINISTIC_FALLBACK_FEEDBACK);
-    assert.equal(stored.learningPath.questions[0].options[2].feedback.type, 'SOCRATIC');
+    assert.equal(stored.learningPath.questions[0].options.find(option => option.id === 'B').feedback.type, 'FALLBACK');
+    assert.equal(stored.learningPath.questions[0].options.find(option => option.id === 'B').feedback.text, DETERMINISTIC_FALLBACK_FEEDBACK);
+    assert.equal(stored.learningPath.questions[0].options.find(option => option.id === 'C').feedback.type, 'SOCRATIC');
 
     const response = await postAnswer(baseUrl, sessionId, { questionId: 'q_01', optionId: 'B' });
     assert.equal(response.status, 200);

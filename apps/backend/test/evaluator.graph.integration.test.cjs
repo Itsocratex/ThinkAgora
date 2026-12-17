@@ -1,6 +1,7 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { tutorWire } = require('../test-support/tutor-wire.cjs');
 const { Logger } = require('@nestjs/common');
 const { Test } = require('@nestjs/testing');
 const { MockLlmProvider } = require('../dist/llm/adapters/mock-llm.provider.js');
@@ -16,6 +17,7 @@ const { LearningPathValidator } = require('../dist/tutoring/validators/learning-
 const { validateEvaluationReport } = require('../dist/tutoring/validators/evaluation-report.validator.js');
 
 const validator = new LearningPathValidator();
+const canonicalOptions = question => ({ ...question, options: [...question.options].sort((a, b) => a.id.localeCompare(b.id)) });
 
 const input = {
   subject: 'Introducción a la programación',
@@ -158,7 +160,7 @@ async function createIntegratedGraph(context, respond, options = {}) {
   const provider = new MockLlmProvider(async (request, callOptions) => {
     calls.push({ agent: request.agent, promptVersion: request.promptVersion, userMessage: request.messages[1].content });
     const output = await respond({ request, callOptions, callNumber: calls.length });
-    return { output, usage: { inputTokens: 10, outputTokens: 10 } };
+    return { output: request.agent === 'tutor' ? tutorWire(output) : output, usage: { inputTokens: 10, outputTokens: 10 } };
   });
   const llm = new LlmService(provider, new LlmConfig({ ...mockEnv, ...options.env }));
   const tutor = new TutorAgent(llm);
@@ -170,7 +172,7 @@ async function createIntegratedGraph(context, respond, options = {}) {
     validation: {
       validateCandidate(_learningPathInput, candidate) {
         events.push('validateCandidate');
-        if (options.rejectFirstStructure && candidate.questions[0].options[1].feedback === 'INVALID_STRUCTURE') {
+        if (options.rejectFirstStructure && candidate.questions[0].options.find(option => option.id === 'B').feedback === 'INVALID_STRUCTURE') {
           return { valid: false, diagnostics: ['Estructura inválida inicial'] };
         }
         return validator.validateCandidate(_learningPathInput, candidate);
@@ -232,7 +234,9 @@ test('Nest TutoringModule approves a valid candidate with suggestions in 2 share
   assert.ok(tutor instanceof TutorAgent);
 
   const result = await graph.execute(input);
-  assert.deepEqual(result, { status: 'APPROVED', learningPath: candidate, fallbackTargets: [] });
+  assert.equal(result.status, 'APPROVED');
+  assert.deepEqual(result.fallbackTargets, []);
+  assert.deepEqual(result.learningPath.questions.map(canonicalOptions), candidate.questions);
   assert.deepEqual(calls.map(c => c.agent), ['tutor', 'evaluator']);
   assert.deepEqual(events, ['validateCandidate', 'validateReport']);
   assert.ok(calls[1].userMessage.includes(input.academicContext.sources[0].content));
@@ -261,8 +265,8 @@ test('Question and feedback defects trigger targeted correction and full reevalu
 
   const result = await graph.execute(input);
   assert.equal(result.status, 'APPROVED');
-  assert.equal(result.learningPath.questions[0].options[1].feedback, fixedFeedback);
-  assert.deepEqual(result.learningPath.questions[1], initial.questions[1]);
+  assert.equal(result.learningPath.questions[0].options.find(option => option.id === 'B').feedback, fixedFeedback);
+  assert.deepEqual(canonicalOptions(result.learningPath.questions[1]), initial.questions[1]);
   assert.deepEqual(result.fallbackTargets, []);
   assert.deepEqual(calls.map(c => c.agent), ['tutor', 'evaluator', 'tutor', 'evaluator']);
   assert.deepEqual(events, ['validateCandidate', 'validateReport', 'planCorrection', 'applyCorrection', 'validateCandidate', 'validateReport']);
@@ -334,8 +338,8 @@ test('two initial distractors require reevaluation before fallback, even in the 
   const result = await graph.execute(input);
   assert.equal(result.status, 'APPROVED');
   assert.deepEqual(result.fallbackTargets, [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'C' }]);
-  assert.equal(result.learningPath.questions[0].options[1].feedback, fixedFeedback);
-  assert.equal(result.learningPath.questions[0].options[2].feedback, 'Revisa qué cambia y qué permanece en el ejemplo.');
+  assert.equal(result.learningPath.questions[0].options.find(option => option.id === 'B').feedback, fixedFeedback);
+  assert.equal(result.learningPath.questions[0].options.find(option => option.id === 'C').feedback, 'Revisa qué cambia y qué permanece en el ejemplo.');
   assert.deepEqual(calls.map(c => c.agent), ['tutor', 'evaluator', 'tutor', 'evaluator']);
   assert.equal(events.at(-1), 'applyFallback');
 });
@@ -436,6 +440,40 @@ test('Structurally invalid candidate is corrected before EvaluatorAgent is ever 
   assert.deepEqual(events, ['validateCandidate', 'planCorrection', 'validateCandidate', 'validateReport']);
 });
 
+test('one structural regeneration still permits the pedagogical round and fifth call', async (context) => {
+  const candidate = makeCandidate();
+  const responses = [{}, candidate, makeReport('question'), { questionReplacements: [candidate.questions[0]] }, makeReport()];
+  const decisions = [];
+  const { graph, calls } = await createIntegratedGraph(context, ({ callNumber }) => responses[callNumber - 1], {
+    onLog: entry => {
+      if (entry.event === 'learning-path.evaluation-decision') decisions.push(entry);
+    },
+  });
+
+  assert.equal((await graph.execute(input)).status, 'APPROVED');
+  assert.deepEqual(calls.map(call => call.agent), ['tutor', 'tutor', 'evaluator', 'tutor', 'evaluator']);
+  assert.deepEqual(decisions.map(({ evaluation, correctionRounds, structuralRecoveryUsed, decision }) =>
+    [evaluation, correctionRounds, structuralRecoveryUsed, decision]), [
+    ['initial', 0, true, 'CORRECT'], ['reevaluation', 1, true, 'APPROVE'],
+  ]);
+});
+
+test('pedagogical correction requires enough time and tokens for the evaluator', async context => {
+  for (const [constraint, env] of [
+    ['tokens', { LLM_EXECUTION_MAX_TOKENS: '79' }],
+    ['time', { LLM_EXECUTION_TIMEOUT_MS: '5000', LLM_EVALUATOR_TIMEOUT_MS: '5000' }],
+  ]) {
+    await context.test(constraint, async subtest => {
+      const { graph, calls } = await createIntegratedGraph(subtest, ({ request }) =>
+        request.agent === 'tutor' ? makeCandidate() : makeReport('question'), { env });
+      assert.deepEqual(await graph.execute(input), {
+        status: 'ERROR', error: { code: 'BUDGET_EXHAUSTED', llmCode: 'BUDGET_EXHAUSTED' },
+      });
+      assert.deepEqual(calls.map(call => call.agent), ['tutor', 'evaluator']);
+    });
+  }
+});
+
 test('H-04: a question defect and multiple feedback defects authorize one complete replacement', async (context) => {
   const initial = makeCandidate('Seguro confundes nombre y valor; la respuesta es el valor.');
   const fixedFeedback = '¿Qué parte del marcador permanece igual cuando sube el conteo?';
@@ -473,7 +511,7 @@ test('H-04: a question defect and multiple feedback defects authorize one comple
   const result = await graph.execute(input);
   assert.equal(result.status, 'APPROVED');
   assert.deepEqual(planned, [['q1']]);
-  assert.equal(result.learningPath.questions[0].options[1].feedback, fixedFeedback);
+  assert.equal(result.learningPath.questions[0].options.find(option => option.id === 'B').feedback, fixedFeedback);
   assert.deepEqual(calls.map(c => c.agent), ['tutor', 'evaluator', 'tutor', 'evaluator']);
 });
 
@@ -541,7 +579,7 @@ test('distinct affected questions are each replaced once, in the original order'
   ][callNumber - 1]);
   const result = await graph.execute(input);
   assert.equal(result.status, 'APPROVED');
-  assert.deepEqual(result.learningPath.questions, updated);
+  assert.deepEqual(result.learningPath.questions.map(canonicalOptions), updated);
   assert.deepEqual(calls.map(call => call.agent), ['tutor', 'evaluator', 'tutor', 'evaluator']);
 });
 
@@ -647,7 +685,7 @@ test('N-03: two failed criteria on one distractor apply early fallback once', as
   const result = await graph.execute(input);
   assert.equal(result.status, 'APPROVED');
   assert.deepEqual(result.fallbackTargets, [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }]);
-  assert.equal(result.learningPath.questions[0].options[1].feedback, 'Revisa qué cambia y qué permanece en el ejemplo.');
+  assert.equal(result.learningPath.questions[0].options.find(option => option.id === 'B').feedback, 'Revisa qué cambia y qué permanece en el ejemplo.');
   assert.deepEqual(calls.map(c => c.agent), ['tutor', 'evaluator']);
   assert.equal(events.at(-1), 'applyFallback');
   const logged = logs.find(entry => entry.event === 'learning-path.evaluation-decision');

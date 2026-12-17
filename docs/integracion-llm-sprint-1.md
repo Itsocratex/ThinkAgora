@@ -21,11 +21,13 @@ El equipo debe confirmar los identificadores de modelo, los límites de tokens y
 
 ## Presupuesto y métricas
 
-Una ejecución admite hasta cuatro llamadas ordinarias y un reintento técnico compartido para fallos transitorios del proveedor, incluidos los límites de tasa y el timeout mientras se espera su respuesta. El adaptador desactiva los reintentos del SDK y de LangChain. Si Zod rechaza la respuesta, lanza un error o agota el tiempo restante, el servicio devuelve `INVALID_OUTPUT` al consumidor y conserva el reintento técnico. Las salidas truncadas y las negativas del modelo también devuelven `INVALID_OUTPUT`. Los errores permanentes de configuración o autenticación se propagan con su código original. El timeout de cada llamada queda acotado por el tiempo global restante.
+Una ejecución admite hasta cuatro llamadas ordinarias y un reintento técnico compartido para fallos transitorios del proveedor. El grafo habilita una quinta llamada ordinaria únicamente tras usar la recuperación estructural, para permitir una corrección pedagógica y su reevaluación. Antes de iniciar esa corrección se reserva una llamada, el timeout configurado y el máximo de tokens de salida del Evaluador. El presupuesto total sigue limitando el consumo real, incluidos los tokens de entrada que el proveedor informa al responder.
+
+El Tutor usa el modo nativo `jsonSchema` de `@langchain/anthropic` 1.6.8 mediante `output_config.format`. El Evaluador conserva su transporte anterior. Zod valida la respuesta completa. El Tutor solo decodifica JSON serializado como texto en posiciones donde el esquema exige objetos o arreglos. El adaptador desactiva los reintentos del SDK y de LangChain. Rechazos de Zod, truncamientos y negativas del modelo devuelven `INVALID_OUTPUT`. Los errores permanentes de configuración o autenticación conservan su código. La forma de la petición nativa y el procesamiento de respuestas de prueba se verificaron con HTTP interceptado.
 
 Las llamadas simultáneas reservan el máximo de salida de cada solicitud. Al recibir la respuesta se contabilizan los tokens reales reportados de entrada y salida. Si el proveedor no reporta consumo, se carga la reserva de salida y se contabiliza el intento sin métricas. El consumo real de entrada solo está disponible después de la respuesta. Si una llamada sobrepasa el límite, el servicio rechaza el resultado y bloquea las llamadas posteriores. El presupuesto local no equivale a una cuota de facturación.
 
-El evento interno `llm.attempt` incluye `executionId` y `attempt` para correlacionar las llamadas de una preparación. Cuando el resultado es `INVALID_OUTPUT`, `failure` distingue parsing, finalización, validación Zod y comprobaciones cruzadas del informe. Los problemas de validación incluyen únicamente caminos de esquema sanitizados y códigos. Un informe válido con observaciones bloqueantes pasa al flujo de decisión pedagógica. La API mantiene su error público de preparación.
+El evento interno `llm.attempt` incluye `executionId` y `attempt` para correlacionar las llamadas de una preparación. Cuando el resultado es `INVALID_OUTPUT`, `failure` distingue parsing, finalización, validación Zod y comprobaciones cruzadas del informe. Los problemas de validación incluyen rutas sanitizadas, códigos, tipos esperado y recibido, ausencia de propiedades e indicio de JSON serializado cuando corresponda. Con la captura local habilitada, `execution-trace.json` añade un esqueleto acotado de la salida inválida con tipos, longitudes y nombres de campos del esquema. El esqueleto omite valores y claves desconocidas.
 
 Para la próxima prueba local de Variables, usar en `apps/backend/.env` los siguientes límites provisionales. El archivo permanece excluido de Git.
 
@@ -80,7 +82,7 @@ npm run build
 node --env-file=.env dist/main.js
 ```
 
-Levanta Frontend con la configuración anterior y abre una sesión de Variables. El flujo ordinario usa `TutorPrompt-v3`, `TutorCorrectionPrompt-v4`, `EvaluatorPrompt-v2` y `D11.5-v2`. Sigue las interacciones hasta `COMPLETED` si la preparación publica el recorrido.
+Levanta Frontend con la configuración anterior y abre una sesión de Variables. El flujo ordinario usa `TutorPrompt-v4`, `TutorCorrectionPrompt-v5`, `EvaluatorPrompt-v2` y `D11.5-v2`. Sigue las interacciones hasta `COMPLETED` si la preparación publica el recorrido.
 
 La captura local es optativa en ambos modos y se desactiva en producción. Por cada preparación resuelta, incluso si termina en `ERROR`, guarda un directorio `apps/backend/.artifacts/generated-sessions/<fecha-UTC>--<sessionId>--<executionId>/`, excluido de Git. Los JSON planos de ejecuciones anteriores permanecen en su ubicación.
 

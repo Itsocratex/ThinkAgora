@@ -36,6 +36,7 @@ const State = Annotation.Root({
   validatedReport: Annotation<CandidateReport<EvaluationResult> | null>(),
   correction: Annotation<CorrectionInput | null>(),
   correctionRounds: Annotation<0 | 1>(),
+  structuralRecoveryUsed: Annotation<boolean>(),
   correctionMode: Annotation<CorrectionInput['mode'] | null>(),
   result: Annotation<PreparationResult | null>(),
 });
@@ -89,6 +90,7 @@ export class LearningPathGraph {
         validatedReport: null,
         correction: null,
         correctionRounds: 0,
+        structuralRecoveryUsed: false,
         correctionMode: null,
         result: null,
       }, { recursionLimit: 24 });
@@ -124,6 +126,7 @@ export class LearningPathGraph {
         executionId: state.budget.executionId,
         candidateRevision: state.candidateRevision,
         correctionRounds: state.correctionRounds,
+        structuralRecoveryUsed: state.structuralRecoveryUsed,
         evaluation: state.correctionRounds === 0 ? 'initial' : 'reevaluation',
         stage, decision, code, reason, failedCriteria,
         ...(affectedDistractors === undefined ? {} : { affectedDistractors }),
@@ -156,7 +159,7 @@ export class LearningPathGraph {
 
     const regenerateFromInput = (state: GraphState) => {
       state.evidence?.decisions.push({
-        stage: 'generate', decision: 'CORRECT', reason: 'INVALID_OUTPUT', mode: 'FULL_REGENERATION',
+        stage: 'generate', decision: 'RECOVER_STRUCTURE', reason: 'INVALID_OUTPUT', mode: 'FULL_REGENERATION',
       });
       return {
         correction: {
@@ -186,7 +189,7 @@ export class LearningPathGraph {
         const failure = errorResult('INVALID_CANDIDATE');
         try {
           if (!state.candidate) {
-            return state.correctionRounds === 1
+            return state.correctionRounds === 1 || state.structuralRecoveryUsed
               ? correctionFailure(state, 'validate-candidate', failure)
               : { result: failure };
           }
@@ -203,13 +206,13 @@ export class LearningPathGraph {
             };
           }
           if (structure.valid) return { structure };
-          if (state.correctionRounds === 1) {
+          if (state.correctionRounds === 1 || state.structuralRecoveryUsed) {
             return { structure, ...correctionFailure(state, 'validate-candidate', failure, { validationCodes: structure.codes }) };
           }
           const correction = correctionPlan(state, state.candidate, { diagnostics: structure.diagnostics });
           return { structure, correction, result: correction ? null : failure };
         } catch (error) {
-          if (state.correctionRounds === 0) throw error;
+          if (state.correctionRounds === 0 && !state.structuralRecoveryUsed) throw error;
           return correctionFailure(state, 'validate-candidate', agentError(error, 'INVALID_CANDIDATE'));
         }
       })
@@ -279,27 +282,36 @@ export class LearningPathGraph {
       })
       .addNode('correct', async (state) => {
         const failure = errorResult('INVALID_CORRECTION');
-        if (!state.correction || state.correctionRounds === 1) {
+        const correction = state.correction;
+        const pedagogical = state.validatedReport !== null;
+        if (!correction || (pedagogical ? state.correctionRounds === 1 : state.structuralRecoveryUsed)) {
           return correctionFailure(state, 'correct', failure, { reason: 'INVALID_CORRECTION_STATE' });
         }
         const reset = {
-          correctionRounds: 1 as const,
-          correctionMode: state.correction.mode,
+          correctionRounds: pedagogical ? 1 as const : state.correctionRounds,
+          structuralRecoveryUsed: state.structuralRecoveryUsed || !pedagogical,
+          correctionMode: correction.mode,
           structure: null,
           report: null,
           validatedReport: null,
           correction: null,
         };
-        let stage = 'correct';
+        let stage = pedagogical ? 'verify-correction-budget' : 'correct';
         try {
           state.evidence?.decisions.push({
-            stage, candidateRevision: state.candidateRevision, decision: 'CORRECT', mode: state.correction.mode,
-            ...(state.correction.mode === 'TARGETED' ? { authorizedQuestionIds: state.correction.authorizedQuestionIds } : {}),
+            stage: 'correct', candidateRevision: state.candidateRevision, decision: pedagogical ? 'CORRECT' : 'RECOVER_STRUCTURE',
+            mode: correction.mode,
+            ...(correction.mode === 'TARGETED' ? { authorizedQuestionIds: correction.authorizedQuestionIds } : {}),
           });
-          this.llm.assertCanGenerate('tutor', state.budget);
-          const output = await tutor.correct(structuredClone(state.correction), state.budget);
+          const correct = () => {
+            stage = 'correct';
+            this.llm.assertCanGenerate('tutor', state.budget);
+            return tutor.correct(structuredClone(correction), state.budget);
+          };
+          if (!pedagogical) state.budget.allowStructuralRecovery();
+          const output = await (pedagogical ? this.llm.verifyAfterCorrection(state.budget, correct) : correct());
           stage = 'correction-output';
-          if (state.correction.mode === 'FULL_REGENERATION') {
+          if (correction.mode === 'FULL_REGENERATION') {
             const candidate = learningPathCandidateSchema.safeParse(output);
             return candidate.success
               ? { ...reset, candidate: candidate.data, candidateRevision: state.candidateRevision + 1 }
@@ -311,11 +323,11 @@ export class LearningPathGraph {
           }
           state.evidence?.replacements.push({ candidateRevision: state.candidateRevision, content: replacements.data });
           stage = 'apply-replacements';
-          const applied = validation.applyCorrection(structuredClone(state.correction), replacements.data);
+          const applied = validation.applyCorrection(structuredClone(correction), replacements.data);
           if ('reason' in applied) {
             return { ...reset, ...correctionFailure(state, 'apply-replacements', failure, {
               reason: applied.reason,
-              expectedCount: state.correction.authorizedQuestionIds.length,
+              expectedCount: correction.authorizedQuestionIds.length,
               receivedCount: replacements.data.questionReplacements.length,
             }) };
           }

@@ -5,6 +5,7 @@ import type {
   StructuralValidation,
 } from '../graphs/learning-path/learning-path.collaborators';
 import {
+  generatedNarrativeSchema,
   learningPathCandidateSchema,
 } from '../graphs/learning-path/learning-path.contracts';
 import type {
@@ -60,6 +61,14 @@ export class LearningPathValidator implements GraphValidation {
       diagnostics.push(message);
     };
     const validCandidate = parsed.data;
+    const narrative = validCandidate.narrativeContext;
+    if (input.predefinedNarrative) {
+      if (narrative.title !== input.predefinedNarrative.title || narrative.description !== input.predefinedNarrative.description) {
+        report('PREDEFINED_NARRATIVE_MISMATCH', 'The candidate must preserve the configured narrative.');
+      }
+    } else if (!generatedNarrativeSchema.safeParse(narrative).success) {
+      report('INCOMPLETE_GENERATED_NARRATIVE', 'A generated narrative requires mappings and limitations.');
+    }
 
     const sourceIds = new Set<string>();
     for (const source of input.academicContext.sources) {

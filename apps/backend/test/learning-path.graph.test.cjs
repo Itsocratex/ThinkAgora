@@ -106,7 +106,7 @@ function fixtures(context, options = {}) {
   const provider = new MockLlmProvider(({ agent }) => {
     calls.push(agent);
     if (options.transientFirstCall && calls.length === 1) throw { status: 529 };
-    return { output: { fixture: true }, usage: { inputTokens: 3, outputTokens: 3 } };
+    return { output: { fixture: true }, usage: { inputTokens: calls.length === 3 && options.correctionUsage ? 15 : 3, outputTokens: 3 } };
   });
   const llm = new LlmService(provider, new LlmConfig({
     LLM_TUTOR_MODEL: 'claude-tutor-fixture',
@@ -330,7 +330,7 @@ test('an expired execution starts no additional provider calls', async (context)
 
 test('after correction, exhaustion blocks reevaluation and the prior report cannot authorize fallback', async (context) => {
   const logs = [];
-  const f = fixtures(context, { maxTokens: 24, reports: [reportWith('mixed')], onLog: entry => logs.push(entry) });
+  const f = fixtures(context, { maxTokens: 32, correctionUsage: true, reports: [reportWith('mixed')], onLog: entry => logs.push(entry) });
   assert.deepEqual(await f.graph.execute(input),
     { status: 'ERROR', error: { code: 'BUDGET_EXHAUSTED', llmCode: 'BUDGET_EXHAUSTED' } });
   assert.deepEqual(f.events, ['generate', 'validateCandidate', 'evaluate', 'validateReport',

@@ -3,7 +3,7 @@ import { LlmConfig } from './config/llm.config';
 import { LLM_PROVIDER } from './interfaces/llm-provider';
 import type { LlmAgent, LlmProvider, LlmProviderResponse, LlmRequest, LlmUsage } from './interfaces/llm-provider';
 import { LlmBudget } from './llm-budget';
-import { knownFinishReason, validationFailure } from './llm-diagnostics';
+import { knownFinishReason, normalizeJsonContainers, outputSkeleton, validationFailure } from './llm-diagnostics';
 import type { LlmAttemptDiagnostic, LlmDiagnosticFailure, LlmProviderDiagnostics } from './llm-diagnostics';
 import { LlmError, normalizeLlmError } from './llm-error';
 
@@ -23,6 +23,12 @@ export class LlmService {
   assertCanGenerate(agent: LlmAgent, budget: LlmBudget): void {
     const { maxOutputTokens } = this.config.forAgent(agent);
     if (!budget.canTake(maxOutputTokens, false)) throw new LlmError('BUDGET_EXHAUSTED');
+  }
+
+  verifyAfterCorrection<T>(budget: LlmBudget, correct: () => Promise<T>): Promise<T> {
+    return budget.withVerificationReserve(
+      this.config.forAgent('evaluator'), this.config.forAgent('tutor').maxOutputTokens, correct,
+    );
   }
 
   async generateStructured<T>(
@@ -53,7 +59,7 @@ export class LlmService {
     const { calls, retries } = budget.snapshot();
     const attempt = calls + retries;
     const startedAt = performance.now();
-    const timeoutMs = Math.max(1, Math.min(config.timeoutMs, budget.remainingMs()));
+    const timeoutMs = Math.max(1, Math.min(config.timeoutMs, budget.availableMs()));
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let response: LlmProviderResponse | undefined;
@@ -92,12 +98,14 @@ export class LlmService {
       }
 
       try {
-        const output = request.normalizeOutput ? request.normalizeOutput(response.output) : response.output;
+        const wireOutput = request.structuredOutput === 'jsonSchema'
+          ? normalizeJsonContainers(request.schema, response.output) : response.output;
+        const output = request.normalizeOutput ? request.normalizeOutput(wireOutput) : wireOutput;
         const parsed = await Promise.race([request.schema.safeParseAsync(output), deadline]);
         if (parsed.success && performance.now() - startedAt < timeoutMs) return parsed.data;
         diagnosticFailure = parsed.success
           ? { stage: 'zod', reason: 'VALIDATION_TIMEOUT' }
-          : validationFailure(request.schema, parsed.error);
+          : validationFailure(request.schema, parsed.error, output);
       } catch (error) {
         // A validation error or expired deadline after the response is not a provider failure.
         diagnosticFailure = {
@@ -105,7 +113,7 @@ export class LlmService {
           reason: error instanceof LlmError && error.code === 'TIMEOUT' ? 'VALIDATION_TIMEOUT' : 'VALIDATION_EXCEPTION',
         };
       }
-      if (providerDiagnostics.parsingFailure) {
+      if (providerDiagnostics.parsingFailure && (request.structuredOutput !== 'jsonSchema' || response.output == null)) {
         diagnosticFailure = { stage: 'parsing', reason: providerDiagnostics.parsingFailure };
       }
       throw new LlmError('INVALID_OUTPUT');
@@ -172,7 +180,13 @@ export class LlmService {
         ...(outcome === 'INVALID_OUTPUT' && diagnosticFailure ? { failure: diagnosticFailure } : {}),
         execution: budget.snapshot(),
       };
-      budget.attempts?.push(trace);
+      budget.attempts?.push({
+        ...trace,
+        ...(providerDiagnostics.structuredOutput ? { structuredOutput: providerDiagnostics.structuredOutput } : {}),
+        ...(outcome === 'INVALID_OUTPUT' && response
+          ? { outputSkeleton: outputSkeleton(request.schema, response.output) }
+          : {}),
+      });
       this.logger.log(trace);
     }
   }

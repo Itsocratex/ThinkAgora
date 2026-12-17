@@ -152,6 +152,16 @@ test('four calls and one technical retry are shared by Tutor and Evaluator', asy
   assert.equal(budget.snapshot().retries, 1);
 });
 
+test('structural recovery admits a fifth ordinary call while preserving the single retry limit', () => {
+  const { LlmBudget } = require('../dist/llm/llm-budget.js');
+  const budget = new LlmBudget({ timeoutMs: 60000, maxTokens: 1000 });
+  budget.allowStructuralRecovery();
+  for (let attempt = 0; attempt < 5; attempt++) budget.take(10, false)();
+  assert.throws(() => budget.take(10, false), { code: 'BUDGET_EXHAUSTED' });
+  budget.take(10, true)();
+  assert.throws(() => budget.take(10, true), { code: 'BUDGET_EXHAUSTED' });
+});
+
 test('concurrent requests reserve the budget and provider token overage blocks further calls', async (context) => {
   let finish;
   let invocations = 0;
