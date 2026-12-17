@@ -26,7 +26,11 @@ test('CI01 · Crear una sesión y recibir la retroalimentación de NestJS', { ta
   const submission = await answered;
   expect(submission.ok()).toBeTruthy();
   const session = await submission.json();
-  expect(session).toMatchObject({ sessionId, status: 'FEEDBACK_READY', answer: { selectedOptionId: 'B' } });
+  // La pantalla rotula las letras por posición y la petición lleva el id de la opción. Si el backend reparte las
+  // posiciones, la «B» de la pantalla no tiene por qué ser la opción con id «B»: se compara con lo que se envió.
+  const { optionId } = submission.request().postDataJSON();
+  expect(optionId).toMatch(/^[A-D]$/);
+  expect(session).toMatchObject({ sessionId, status: 'FEEDBACK_READY', answer: { selectedOptionId: optionId } });
   await comprobarEnviada(page, 'B', text);
   await expect(page.getByText(session.feedback.text, { exact: true })).toBeVisible();
 });
