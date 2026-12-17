@@ -18,7 +18,7 @@
 
 ## Pull requests y evidencias
 
-Los trabajos de infraestructura, backend, frontend y navegador alimentan `Validate PR`. Si alguno falla o queda omitido, el control falla. El backend usa Node 24 y `npm run test:ci`, con una compilación, JUnit y LCOV del JavaScript ejecutado en `dist`. El frontend comprueba ESLint y el build. Playwright ejecuta en trabajos separados la interfaz simulada, una sesión con comprobaciones HTTP y el ensayo de los 23 casos con la API real, sin claves de Anthropic.
+Los trabajos de infraestructura, backend, frontend y navegador alimentan `Validate PR`. Si alguno falla o queda omitido, el control falla. El backend usa Node 24 y `npm run test:ci`, con una compilación, JUnit y LCOV del JavaScript ejecutado en `dist`. El frontend comprueba ESLint y el build. Playwright ejecuta en trabajos separados la interfaz simulada, una sesión con comprobaciones HTTP y el ensayo de los 24 casos con la API real, sin claves de Anthropic.
 
 Para reproducir el recorrido integrado desde la raíz con Bash y Node 24, deja libres los puertos 3100 y 8081.
 
@@ -33,7 +33,7 @@ npx playwright install --with-deps chromium --only-shell
 MODO_CI=integracion BASE_URL=http://127.0.0.1:3100 npm test
 ```
 
-Para ensayar los 23 casos en local tras esos pasos, usa un directorio de resultados limpio y los siguientes valores ficticios. Solo la URL local indicada activa los servidores del ensayo.
+Para ensayar los 24 casos en local tras esos pasos, usa un directorio de resultados limpio y los siguientes valores ficticios. Solo la URL local indicada activa los servidores del ensayo.
 
 ```bash
 MODO_CI=qa BASE_URL=http://127.0.0.1:3100 CF_ACCESS_CLIENT_ID=local CF_ACCESS_CLIENT_SECRET=local npm test -- recorrido.spec.ts
@@ -44,7 +44,7 @@ En Actions, descargar el artefacto Allure y abrir `index.html`. Se conserva un h
 ## Entrega, reuniones y limpieza
 
 - Un push a `main` o una ejecución manual de AWS Deployment desde esa rama publica las imágenes y reserva QA. Verificar las versiones del frontend y backend y las sondas de S3, n8n y pgvector precede al consumo del modelo.
-- QA dura 24 horas desde su verificación técnica. El trabajo de aceptación ejecuta `recorrido.spec.ts` en serie. El manifiesto `qa/criticos.json` exige los 23 casos, incluidas las capturas y las observaciones exploratorias. La revisión humana de las anotaciones sigue a cargo del equipo. Se bloquea la séptima solicitud de sesión. Los casos pendientes y las variantes adicionales quedan fuera. Un fallo, omisión, cambio de reserva o informe incompleto bloquea PROD. Consultar los índices y `entrega.json` en el artefacto de QA.
+- QA dura 24 horas desde su verificación técnica. El trabajo de aceptación ejecuta `recorrido.spec.ts` en serie. El manifiesto `qa/criticos.json` exige los 24 casos, incluidas las capturas y las observaciones exploratorias. La revisión humana de las anotaciones sigue a cargo del equipo. Se bloquea la séptima solicitud de sesión. Los casos pendientes y las variantes adicionales quedan fuera. Un fallo, omisión, cambio de reserva o informe incompleto bloquea PROD. Consultar los índices y `entrega.json` en el artefacto de QA.
 - La aprobación de Julián inicia el primer PROD con los mismos digests. Se vuelve a comprobar la reserva de QA. Solo tras verificar PROD y marcarlo listo se guarda `thinkagora/verified/<id>.json` en el bucket de estado. Entonces se solicita la limpieza de QA. Si falla el primer PROD se intenta retirar solo esa reserva de PROD y se conserva el vencimiento original de QA.
 - Para una reunión, ejecutar **Recrear PROD** desde `main` con el ID completo del primer PROD verificado. El flujo comprueba el registro, la aprobación original y ECR. Si no puede verificarlos, falla sin reservar. No recompila ni ejecuta QA. Las sesiones se inician vacías. Para revocar la recreación, un administrador puede retirar el objeto vigente del registro conservando sus versiones de auditoría.
 - Para apagar, ejecutar **AWS Environment Cleanup** desde `main`, seleccionar el entorno e introducir el ID de su reserva actual, por ejemplo `49725811375-1`. Una recreación tiene su propio ID. Sin ID solo se procesan reservas vencidas. La ventana predeterminada de PROD es de 60 minutos. La revisión diaria se programa a las 08:17 UTC (03:17 de Ecuador continental). Los recursos siguen generando coste hasta su eliminación efectiva. Los logs de CloudWatch tienen 14 días de retención.
