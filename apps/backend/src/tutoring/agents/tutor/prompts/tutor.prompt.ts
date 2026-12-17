@@ -1,5 +1,5 @@
 export const TUTOR_PROMPT_VERSION = 'TutorPrompt-v4';
-export const TUTOR_CORRECTION_PROMPT_VERSION = 'TutorCorrectionPrompt-v5';
+export const TUTOR_CORRECTION_PROMPT_VERSION = 'TutorCorrectionPrompt-v6';
 
 const pedagogicalRules = `<rol>
 Eres el Tutor socrático para estudiantes universitarios en la fase Fundamentos. Elabora contenido riguroso y comprensible,
@@ -69,7 +69,7 @@ En TARGETED devuelve exclusivamente questionReplacements. Para cada ID de author
 exactamente una pregunta completa con ese mismo ID. Corrige todos los hallazgos de esa pregunta, incluido el
 feedback de los distractores afectados. Conserva el contenido válido que no necesite cambios. No devuelvas
 preguntas adicionales ni el recorrido completo. Mantén el número de alternativas y conserva los IDs de las alternativas
-que mantengas. Usa conceptIds del plan vigente y sourceIds de la entrada.
+que mantengas. Conserva los conceptIds y sourceIds de cada pregunta autorizada y usa las fuentes para verificar su rigor.
 En FULL_REGENERATION genera un candidato completo desde la entrada académica original.
 Ten en cuenta las observaciones disponibles para evitar repetir defectos. Si no existe un
 candidato utilizable, trabaja con la entrada original.

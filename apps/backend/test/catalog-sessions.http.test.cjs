@@ -16,12 +16,16 @@ const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.re
 const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
 
+const { compactReport, requestedScope } = require('../test-support/evaluation-wire.cjs');
 const { tutorWire } = require('../test-support/tutor-wire.cjs');
 
 function mockSessionLlm(respond) {
   return new MockLlmProvider(async (request, options) => {
     const response = await respond(request, options);
-    return request.agent === 'tutor' ? { ...response, output: tutorWire(response.output, true) } : response;
+    return {
+      ...response, output: request.agent === 'tutor'
+        ? tutorWire(response.output, true) : compactReport(response.output, requestedScope(request)),
+    };
   });
 }
 const canonicalOptions = options => [...options].sort((a, b) => a.id.localeCompare(b.id));
@@ -372,8 +376,8 @@ test('Full HTTP flow uses real wired TutoringModule collaborators: catalog -> 20
   // Verify Tutoring received the Variables academic material and ran only during PREPARING.
   assert.deepEqual(llmCalls.map(call => call.agent), ['tutor', 'evaluator']);
   assert.ok(llmCalls[0].userMessage.includes('<predefined_narrative>'));
-  assert.ok(llmCalls[1].userMessage.includes(`&quot;title&quot;:&quot;${basketballScenario.title}&quot;`));
-  assert.ok(llmCalls[1].userMessage.includes(`&quot;description&quot;:&quot;${basketballScenario.description}&quot;`));
+  assert.ok(llmCalls[1].userMessage.includes(`"title":"${basketballScenario.title}"`));
+  assert.ok(llmCalls[1].userMessage.includes(`"description":"${basketballScenario.description}"`));
   assert.ok(llmCalls[0].userMessage.includes('variables-001'));
   assert.ok(llmCalls[1].userMessage.includes('variables-001'));
 
@@ -724,7 +728,7 @@ test('experimental preparation regenerates once and preserves structural guards 
       assert.equal(session.status, scenario.status);
       assert.deepEqual(calls.map(call => call.agent), Array(scenario.calls).fill('tutor'));
       assert.deepEqual(calls.map(call => call.promptVersion),
-        ['TutorPrompt-v4', 'TutorCorrectionPrompt-v5'].slice(0, scenario.calls));
+        ['TutorPrompt-v4', 'TutorCorrectionPrompt-v6'].slice(0, scenario.calls));
       if (scenario.status === 'AWAITING_ANSWER') {
         assert.deepEqual(session.scenario, basketballScenario);
         const context = new CatalogService().getPreparationContext('sub_01', 'topic_01');
@@ -803,7 +807,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
 
 
     const evalReports = [questionReport, makePassingReport(candidate)];
-    evalReports[1].suggestions.push('sk-ant-example-secret-for-test');
+    questionReport.issues[0].reason = 'sk-ant-example-secret-for-test';
     const provider = mockSessionLlm(async (request) => {
       calls.push(request.agent);
       if (request.agent === 'tutor') {
@@ -839,7 +843,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     const read = await readSessionEvidence(subtest, sessionId);
     const summary = await read('summary');
     const { revisions, correctionOutputs } = await read('tutor-output');
-    const { reports } = await read('evaluator-output');
+    const { reports, provenance } = await read('evaluator-output');
     const input = await read('input');
     assert.equal(summary.status, 'APPROVED');
     assert.equal(summary.rubricVersion, 'D11.5-v2');
@@ -854,10 +858,17 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     assert.equal(correctionOutputs.length, 1);
     assert.equal(correctionOutputs[0].baseRevision, 1);
     assert.deepEqual(correctionOutputs[0].questionReplacements, [revisions[1].candidate.questions[0]]);
-    assert.deepEqual((await read('evaluator-input')).revisions, revisions.map(({ candidateRevision, sha256 }) =>
-      ({ candidateRevision, sha256 })));
+    assert.deepEqual((await read('evaluator-input')).revisions, [
+      { mode: 'FULL', candidateRevision: 1, questionIds: candidate.questions.map(question => question.id), sha256: revisions[0].sha256 },
+      { mode: 'LOCAL', candidateRevision: 2, questionIds: ['q_01'], sha256: revisions[1].sha256 },
+    ]);
+    assert.deepEqual(provenance[1].questions.map(({ questionId, revision }) => [questionId, revision]).sort(),
+      candidate.questions.map((question, index) => [question.id, index === 0 ? 2 : 1]));
+    const replacementDecision = (await read('backend-validation')).decisions.find(item => item.nextEvaluation === 'LOCAL');
+    assert.deepEqual(replacementDecision.modifiedQuestionIds, ['q_01']);
+    assert.ok(replacementDecision.questionHashes.slice(1).every(({ before, after }) => before === after));
     assert.deepEqual(reports.map(item => [item.candidateRevision, item.valid]), [[1, true], [2, true]]);
-    assert.deepEqual(reports[1].report.suggestions, ['[REDACTED]']);
+    assert.equal(reports[0].report.issues[0].reason, '[REDACTED]');
     assert.deepEqual(summary.published.candidate, revisions[1].candidate);
   });
 
@@ -990,7 +1001,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
         return {
           output: tutorCalls === 1
             ? candidate
-            : { questionReplacements: [candidate.questions[0]] },
+            : { questionReplacements: [{ ...candidate.questions[0], statement: '¿Qué cambia al actualizar la pizarra?' }] },
           usage: { inputTokens: 10, outputTokens: 10 },
         };
       }

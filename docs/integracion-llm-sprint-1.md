@@ -82,7 +82,7 @@ npm run build
 node --env-file=.env dist/main.js
 ```
 
-Levanta Frontend con la configuración anterior y abre una sesión de Variables. El flujo ordinario usa `TutorPrompt-v4`, `TutorCorrectionPrompt-v5`, `EvaluatorPrompt-v2` y `D11.5-v2`. Sigue las interacciones hasta `COMPLETED` si la preparación publica el recorrido.
+Levanta Frontend con la configuración anterior y abre una sesión de Variables. El flujo ordinario usa `TutorPrompt-v4`, `TutorCorrectionPrompt-v6`, `EvaluatorPrompt-v3` y el formato `EvaluationReport-v2` con la rúbrica `D11.5-v2`. Sigue las interacciones hasta `COMPLETED` si la preparación publica el recorrido.
 
 La captura local es optativa en ambos modos y se desactiva en producción. Por cada preparación resuelta, incluso si termina en `ERROR`, guarda un directorio `apps/backend/.artifacts/generated-sessions/<fecha-UTC>--<sessionId>--<executionId>/`, excluido de Git. Los JSON planos de ejecuciones anteriores permanecen en su ubicación.
 
@@ -90,8 +90,8 @@ La captura local es optativa en ambos modos y se desactiva en producción. Por c
 | --- | --- |
 | `input.json` | Tema, objetivo, configuración narrativa e identificadores y SHA-256 de las fuentes. |
 | `tutor-output.json` | Candidatos estructurados por revisión y reemplazos dirigidos asociados a su revisión base. |
-| `evaluator-input.json` y `evaluator-output.json` | Revisiones evaluadas, informes estructurados y validez contextual. Tutor-only registra `NOT_RUN`. |
-| `backend-validation.json` | Decisiones, criterios incumplidos y diagnósticos de validación, corrección y fallback. |
+| `evaluator-input.json` y `evaluator-output.json` | Alcance e IDs evaluados por revisión, informes compactos y su validez contextual, y veredictos consolidados con su revisión de origen. Tutor-only registra `NOT_RUN`. |
+| `backend-validation.json` | Decisiones, hallazgos, diagnósticos y hashes antes y después de un reemplazo dirigido. |
 | `execution-trace.json` | Intentos, versiones, modelos, latencias, tokens disponibles y presupuesto. |
 | `summary.json` | Resultado terminal, versión de rúbrica y recorrido publicado cuando exista. Se escribe al final. |
 

@@ -1,4 +1,4 @@
-import type { LearningPathCandidate } from '../../graphs/learning-path/learning-path.contracts';
+import type { EvaluationScope, LearningPathCandidate } from '../../graphs/learning-path/learning-path.contracts';
 import { evaluationReportSchemaFor } from '../../validators/evaluation-report.validator';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -25,9 +25,9 @@ export function normalizeEvaluationOutput(output: unknown): unknown {
   };
 }
 
-export function evaluatorOutputFor(candidate: LearningPathCandidate) {
+export function evaluatorOutputFor(candidate: LearningPathCandidate, scope: EvaluationScope) {
   return {
-    schema: evaluationReportSchemaFor(candidate),
+    schema: evaluationReportSchemaFor(candidate, scope),
     normalizeOutput: normalizeEvaluationOutput,
   };
 }

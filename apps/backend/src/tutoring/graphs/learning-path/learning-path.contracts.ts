@@ -52,6 +52,7 @@ export const learningPathCandidateSchema = z.strictObject({
 });
 
 export const RUBRIC_VERSION = 'D11.5-v2';
+export const EVALUATION_REPORT_VERSION = 'EvaluationReport-v2';
 
 export const QUESTION_CRITERIA = [
   'academicFidelity',
@@ -79,26 +80,6 @@ const questionCriterion = z.enum(QUESTION_CRITERIA);
 const feedbackCriterion = z.enum(FEEDBACK_CRITERIA);
 const globalCriterion = z.enum(GLOBAL_CRITERIA);
 const binaryCheck = z.literal([0, 1]);
-
-export const questionCriteriaSchema = z.strictObject({
-  academicFidelity: binaryCheck,
-  conceptualAlignment: binaryCheck,
-  reflection: binaryCheck,
-  clarity: binaryCheck,
-  uniqueCorrectAnswer: binaryCheck,
-  distractorQuality: binaryCheck,
-  indirectness: binaryCheck,
-  narrativeConsistency: binaryCheck,
-});
-
-export const feedbackCriteriaSchema = z.strictObject({
-  relevance: binaryCheck,
-  academicFidelity: binaryCheck,
-  indirectness: binaryCheck,
-  usefulness: binaryCheck,
-  clarity: binaryCheck,
-  diagnosticPrudence: binaryCheck,
-});
 
 export const globalCriteriaSchema = z.strictObject({
   coverage: binaryCheck,
@@ -128,20 +109,27 @@ export const evaluationInputSchema = z.strictObject({
   candidate: learningPathCandidateSchema,
 });
 
+export const evaluationScopeSchema = z.strictObject({
+  mode: z.enum(['FULL', 'LOCAL']),
+  candidateRevision: z.number().int().positive(),
+  questionIds: ids,
+});
+
 export const evaluationResultSchema = z.strictObject({
+  formatVersion: z.literal(EVALUATION_REPORT_VERSION),
   rubricVersion: z.literal(RUBRIC_VERSION),
+  scope: evaluationScopeSchema,
   questionChecks: z.array(z.strictObject({
     questionId: text,
-    criteria: questionCriteriaSchema,
+    verdict: binaryCheck,
   })).min(1),
   feedbackChecks: z.array(z.strictObject({
     questionId: text,
     optionId: text,
-    criteria: feedbackCriteriaSchema,
+    verdict: binaryCheck,
   })).min(1),
   globalChecks: globalCriteriaSchema,
   issues: z.array(issueSchema),
-  suggestions: z.array(text),
 });
 
 const feedbackReplacementSchema = z.strictObject({ questionId: text, optionId: text, feedback: text });
@@ -159,6 +147,7 @@ export type QuestionCriterion = (typeof QUESTION_CRITERIA)[number];
 export type FeedbackCriterion = (typeof FEEDBACK_CRITERIA)[number];
 export type GlobalCriterion = (typeof GLOBAL_CRITERIA)[number];
 export type EvaluationResult = z.infer<typeof evaluationResultSchema>;
+export type EvaluationScope = z.infer<typeof evaluationScopeSchema>;
 export type EvaluationIssue = z.infer<typeof issueSchema>;
 export type FeedbackIssue = Extract<EvaluationIssue, { scope: 'FEEDBACK' }>;
 export type CorrectionTarget = z.infer<typeof targetSchema>;

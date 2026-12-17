@@ -22,7 +22,7 @@ export class LangChainAdapter implements LlmProvider {
     options: Parameters<LlmProvider['generateStructured']>[1],
   ): Promise<LlmProviderResponse> {
     const { diagnostics, inspectHttp } = options;
-    const mechanism = request.structuredOutput === 'jsonSchema'
+    const mechanism = request.structuredOutput === 'native'
       ? { method: 'jsonSchema', includeRaw: true } as const
       : LangChainAdapter.structuredOutput;
     if (diagnostics) diagnostics.structuredOutput = mechanism;

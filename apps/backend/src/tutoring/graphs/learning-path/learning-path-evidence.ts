@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LlmBudget } from '../../../llm/llm-budget';
+import type { evaluationProvenance } from './evaluation-revision';
 import type {
-  EvaluationResult, LearningPathCandidate, LearningPathInput, PreparationResult, TargetedCorrectionOutput,
+  EvaluationResult, EvaluationScope, LearningPathCandidate, LearningPathInput, PreparationResult, TargetedCorrectionOutput,
 } from './learning-path.contracts';
 import { RUBRIC_VERSION } from './learning-path.contracts';
 
@@ -14,7 +15,8 @@ export interface LearningPathEvidence {
   tutorOnly?: boolean;
   candidates: Revision<LearningPathCandidate>[];
   replacements: Revision<TargetedCorrectionOutput>[];
-  evaluationInputs: number[];
+  evaluationInputs: EvaluationScope[];
+  evaluationProvenance: ReturnType<typeof evaluationProvenance>[];
   reports: (Revision<EvaluationResult> & { valid: boolean })[];
   decisions: Record<string, unknown>[];
 }
@@ -50,9 +52,9 @@ export async function writeLearningPathEvidence(
     ({ candidateRevision, sha256: sha256(serialize(content)), candidate: content }));
   const correctionOutputs = evidence.replacements.map(({ candidateRevision, content }) =>
     ({ baseRevision: candidateRevision, sha256: sha256(serialize(content)), ...content }));
-  const evaluated = evidence.evaluationInputs.map(candidateRevision => ({
-    candidateRevision,
-    sha256: revisions.find(item => item.candidateRevision === candidateRevision)?.sha256 ?? null,
+  const evaluated = evidence.evaluationInputs.map(scope => ({
+    ...scope,
+    sha256: revisions.find(item => item.candidateRevision === scope.candidateRevision)?.sha256 ?? null,
   }));
   const reports = evidence.reports.map(({ candidateRevision, content, valid }) =>
     ({ candidateRevision, valid, sha256: sha256(serialize(content)), report: content }));
@@ -63,7 +65,8 @@ export async function writeLearningPathEvidence(
     'input.json': { ...context, sources, sha256: sha256(serialize({ ...context, sources })) },
     'tutor-output.json': { revisions, correctionOutputs },
     'evaluator-input.json': { revisions: evaluated },
-    'evaluator-output.json': { evaluation, reports },
+    'evaluator-output.json': { evaluation, reports, ...(evidence.evaluationProvenance.length
+      ? { provenance: evidence.evaluationProvenance } : {}) },
     'backend-validation.json': { decisions: evidence.decisions },
     'execution-trace.json': { attempts: evidence.budget?.attempts ?? [], metrics: evidence.budget?.snapshot() ?? null },
     'summary.json': {

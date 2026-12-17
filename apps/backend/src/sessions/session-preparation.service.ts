@@ -62,7 +62,7 @@ export class SessionPreparationService {
   ): Promise<void> {
     let result: PreparationResult;
     const evidence: LearningPathEvidence | undefined = this.captureEvidence
-      ? { candidates: [], replacements: [], evaluationInputs: [], reports: [], decisions: [] }
+      ? { candidates: [], replacements: [], evaluationInputs: [], evaluationProvenance: [], reports: [], decisions: [] }
       : undefined;
     try {
       result = await this.tutoring.generateLearningPath(input, evidence);

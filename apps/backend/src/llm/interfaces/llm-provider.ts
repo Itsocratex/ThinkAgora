@@ -15,7 +15,7 @@ export interface LlmRequest<T> {
   promptVersion: string;
   messages: readonly LlmMessage[];
   schema: ZodType<T>;
-  structuredOutput?: 'jsonSchema';
+  structuredOutput?: 'native';
   normalizeOutput?: (output: unknown) => unknown;
 }
 

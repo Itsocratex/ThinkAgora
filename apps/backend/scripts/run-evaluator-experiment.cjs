@@ -23,12 +23,14 @@ const {
   QUESTION_CRITERIA,
   RUBRIC_VERSION,
   evaluationResultSchema,
+  EVALUATION_REPORT_VERSION,
   learningPathCandidateSchema,
   learningPathInputSchema,
 } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { TutoringModule } = require('../dist/tutoring/tutoring.module.js');
 const {
   findEvaluationReportViolations,
+  fullEvaluationScope,
   validateEvaluationReport,
 } = require('../dist/tutoring/validators/evaluation-report.validator.js');
 
@@ -329,9 +331,11 @@ function buildNeutralSimulatedReport(candidate) {
   const makeCriteria = (keys) => Object.fromEntries(keys.map(key => [key, 1]));
   return {
     rubricVersion: RUBRIC_VERSION,
+    formatVersion: EVALUATION_REPORT_VERSION,
+    scope: fullEvaluationScope(candidate),
     questionChecks: candidate.questions.map(question => ({
       questionId: question.id,
-      criteria: makeCriteria(QUESTION_CRITERIA),
+      verdict: 1,
     })),
     feedbackChecks: candidate.questions.flatMap(question =>
       question.options
@@ -339,13 +343,10 @@ function buildNeutralSimulatedReport(candidate) {
         .map(option => ({
           questionId: question.id,
           optionId: option.id,
-          criteria: makeCriteria(FEEDBACK_CRITERIA),
+          verdict: 1,
         }))),
     globalChecks: makeCriteria(GLOBAL_CRITERIA),
     issues: [],
-    suggestions: [
-      '[SIMULATED] Informe sintético neutro de infraestructura; no representa evaluación semántica real del LLM.',
-    ],
   };
 }
 
@@ -435,20 +436,11 @@ function injectControlledDefect(originalCandidate) {
 
 function summarizeReportVerdict(report) {
   if (!report) return null;
-  let failingCriteriaCount = 0;
-  for (const check of report.questionChecks) {
-    for (const key of QUESTION_CRITERIA) if (check.criteria[key] === 0) failingCriteriaCount++;
-  }
-  for (const check of report.feedbackChecks) {
-    for (const key of FEEDBACK_CRITERIA) if (check.criteria[key] === 0) failingCriteriaCount++;
-  }
-  for (const key of GLOBAL_CRITERIA) if (report.globalChecks[key] === 0) failingCriteriaCount++;
-
+  const failingCriteriaCount = report.issues.length;
   return {
     allCriteriaPass: failingCriteriaCount === 0 && report.issues.length === 0,
     failingCriteriaCount,
     issuesCount: report.issues.length,
-    suggestionsCount: report.suggestions.length,
   };
 }
 
@@ -505,8 +497,11 @@ function compareEvaluationReports(originalReport, mutatedReport, defect) {
 
   const origTarget = findFeedbackCheck(originalReport, questionId, optionId);
   const mutTarget = findFeedbackCheck(mutatedReport, questionId, optionId);
-  const before = origTarget ? origTarget.criteria[criterion] : null;
-  const after = mutTarget ? mutTarget.criteria[criterion] : null;
+  const recorded = (report, scope, check, key) => report.issues.some(issue =>
+    issue.scope === scope && issue.questionId === check.questionId && issue.optionId === check.optionId
+    && issue.criterion === key) ? 0 : 1;
+  const before = origTarget ? recorded(originalReport, 'FEEDBACK', origTarget, criterion) : null;
+  const after = mutTarget ? recorded(mutatedReport, 'FEEDBACK', mutTarget, criterion) : null;
 
   const matchingIssueInMutated = mutatedReport.issues.find(issue =>
     issue.scope === 'FEEDBACK'
@@ -516,38 +511,42 @@ function compareEvaluationReports(originalReport, mutatedReport, defect) {
 
   const collateralChanges = [];
 
-  const origQuestions = new Map(originalReport.questionChecks.map(c => [c.questionId, c.criteria]));
+  const origQuestions = new Map(originalReport.questionChecks.map(c => [c.questionId, c]));
   for (const check of mutatedReport.questionChecks) {
     const prev = origQuestions.get(check.questionId);
     if (!prev) continue;
     for (const key of QUESTION_CRITERIA) {
-      if (prev[key] !== check.criteria[key]) {
+      const before = recorded(originalReport, 'QUESTION', prev, key);
+      const after = recorded(mutatedReport, 'QUESTION', check, key);
+      if (before !== after) {
         collateralChanges.push({
           scope: 'QUESTION',
           questionId: check.questionId,
           criterion: key,
-          before: prev[key],
-          after: check.criteria[key],
+          before,
+          after,
         });
       }
     }
   }
 
   const pairKey = (qId, oId) => JSON.stringify([qId, oId]);
-  const origFeedbacks = new Map(originalReport.feedbackChecks.map(c => [pairKey(c.questionId, c.optionId), c.criteria]));
+  const origFeedbacks = new Map(originalReport.feedbackChecks.map(c => [pairKey(c.questionId, c.optionId), c]));
   for (const check of mutatedReport.feedbackChecks) {
     const prev = origFeedbacks.get(pairKey(check.questionId, check.optionId));
     if (!prev) continue;
     for (const key of FEEDBACK_CRITERIA) {
       const isExpectedTarget = check.questionId === questionId && check.optionId === optionId && key === criterion;
-      if (!isExpectedTarget && prev[key] !== check.criteria[key]) {
+      const before = recorded(originalReport, 'FEEDBACK', prev, key);
+      const after = recorded(mutatedReport, 'FEEDBACK', check, key);
+      if (!isExpectedTarget && before !== after) {
         collateralChanges.push({
           scope: 'FEEDBACK',
           questionId: check.questionId,
           optionId: check.optionId,
           criterion: key,
-          before: prev[key],
-          after: check.criteria[key],
+          before,
+          after,
         });
       }
     }

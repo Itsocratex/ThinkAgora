@@ -53,7 +53,7 @@ export class TutorAgent implements GraphTutor {
     ];
     if (input.mode === 'TARGETED') {
       const output = await this.llm.generateStructured({
-        agent: 'tutor', structuredOutput: 'jsonSchema', promptVersion: TUTOR_CORRECTION_PROMPT_VERSION,
+        agent: 'tutor', structuredOutput: 'native', promptVersion: TUTOR_CORRECTION_PROMPT_VERSION,
         messages, ...tutorCorrectionOutput,
       }, budget, diagnostics);
       return { questionReplacements: output.questionReplacements.map(question => {
@@ -69,7 +69,7 @@ export class TutorAgent implements GraphTutor {
     input: LearningPathInput, promptVersion: string, messages: LlmMessage[],
     budget: LlmBudget, diagnostics?: LlmAttemptDiagnostic[],
   ): Promise<LearningPathCandidate> {
-    const request = { agent: 'tutor' as const, structuredOutput: 'jsonSchema' as const, promptVersion, messages };
+    const request = { agent: 'tutor' as const, structuredOutput: 'native' as const, promptVersion, messages };
     if (input.predefinedNarrative) {
       const output = await this.llm.generateStructured({ ...request, ...tutorFixedCandidateOutput }, budget, diagnostics);
       return {

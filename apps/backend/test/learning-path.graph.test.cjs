@@ -1,6 +1,7 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { compactReport } = require('../test-support/evaluation-wire.cjs');
 const { Logger } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const { Test } = require('@nestjs/testing');
@@ -147,12 +148,13 @@ function fixtures(context, options = {}) {
       },
     },
     evaluator: {
-      async evaluate(_learningPathInput, candidate, budget) {
+      async evaluate(_learningPathInput, candidate, budget, scope) {
         events.push('evaluate');
         evaluated.push(candidate);
         await charge('evaluator', budget);
         if (options.invalidEvaluator) throw new LlmError('INVALID_OUTPUT');
-        return options.reports ? options.reports.shift() : reportWith();
+        const report = options.reports ? options.reports.shift() : reportWith();
+        return compactReport(report, scope);
       },
     },
     validation: {
@@ -285,7 +287,7 @@ test('a persistent question or global defect terminates after four calls and one
 
 test('an incomplete D11.5 report or a report rejected by the validator terminates immediately', async (context) => {
   const incomplete = reportWith();
-  delete incomplete.questionChecks[0].criteria.clarity;
+  delete incomplete.globalChecks.coherence;
   for (const [name, options] of [
     ['missing required criterion', { reports: [incomplete] }],
     ['failed cross-checks', { reports: [reportWith('feedback')], rejectReport: true }],
@@ -462,6 +464,12 @@ test('fallback rejects unauthorized, duplicate, incomplete and extra replacement
           feedback: '¿Se movió la casilla?',
         });
         return candidate;
+      };
+      const correct = f.ports.tutor.correct;
+      f.ports.tutor.correct = async (correction, ...args) => {
+        const result = await correct(correction, ...args);
+        result.questionReplacements[0].options.push(correction.candidate.questions[0].options[2]);
+        return result;
       };
       f.ports.validation.applyFallback = (_input, _candidate, issues) => {
         f.events.push('fallback');

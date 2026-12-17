@@ -13,6 +13,7 @@ import type {
   CorrectionInput,
   CorrectionPlan,
   EvaluationResult,
+  EvaluationScope,
   FallbackReplacements,
   FeedbackIssue,
   LearningPathCandidate,
@@ -176,8 +177,9 @@ export class LearningPathValidator implements GraphValidation {
     input: LearningPathInput,
     candidate: LearningPathCandidate,
     report: EvaluationResult,
+    scope?: EvaluationScope,
   ): boolean {
-    return validateEvaluationReport(input, candidate, report);
+    return validateEvaluationReport(input, candidate, report, scope);
   }
 
   planCorrection(

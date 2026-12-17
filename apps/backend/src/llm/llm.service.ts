@@ -98,7 +98,7 @@ export class LlmService {
       }
 
       try {
-        const wireOutput = request.structuredOutput === 'jsonSchema'
+        const wireOutput = request.structuredOutput === 'native'
           ? normalizeJsonContainers(request.schema, response.output) : response.output;
         const output = request.normalizeOutput ? request.normalizeOutput(wireOutput) : wireOutput;
         const parsed = await Promise.race([request.schema.safeParseAsync(output), deadline]);
@@ -113,7 +113,7 @@ export class LlmService {
           reason: error instanceof LlmError && error.code === 'TIMEOUT' ? 'VALIDATION_TIMEOUT' : 'VALIDATION_EXCEPTION',
         };
       }
-      if (providerDiagnostics.parsingFailure && (request.structuredOutput !== 'jsonSchema' || response.output == null)) {
+      if (providerDiagnostics.parsingFailure && (request.structuredOutput !== 'native' || response.output == null)) {
         diagnosticFailure = { stage: 'parsing', reason: providerDiagnostics.parsingFailure };
       }
       throw new LlmError('INVALID_OUTPUT');

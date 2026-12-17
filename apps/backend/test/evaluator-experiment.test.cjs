@@ -149,8 +149,7 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
       if (evaluatorCallCount === 2) {
         const report = structuredClone(base.output);
         const targetCheck = report.feedbackChecks[0];
-        targetCheck.criteria.indirectness = 0;
-        targetCheck.criteria.usefulness = 0; // intentional collateral shift in mock to test diff tracking
+        targetCheck.verdict = 0;
         report.issues.push(
           {
             scope: 'FEEDBACK',
@@ -235,7 +234,7 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
 
   // 4. Separate models, prompt versions, rubric version, and no raw diagnostics without --diagnostics.
   assert.equal(tutorArt.promptVersion, TUTOR_PROMPT_VERSION);
-  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v2');
+  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v3');
   assert.equal(evalOutArt.rubricVersion, 'D11.5-v2');
   assert.notEqual(summary.models.tutor.effective, summary.models.evaluator.effective);
   assert.equal('rawProviderDiagnostics' in traceArt, false);
@@ -432,9 +431,12 @@ test('--diagnostics captures attempt diagnostics and sanitizes secrets across al
       mockResponder: async ({ request, defaultResponder }) => {
         const base = await defaultResponder(request);
         if (request.agent === 'evaluator') {
-          base.output.suggestions = [
-            `Nota con clave ${anthropicLike}, header x-api-key: ${envSecret} y ${bearerLike}`,
-          ];
+          base.output.globalChecks.coherence = 0;
+          base.output.issues = [{
+            scope: 'GLOBAL', criterion: 'coherence',
+            reason: `Nota con clave ${anthropicLike}, header x-api-key: ${envSecret} y ${bearerLike}`,
+            correctionInstruction: 'Revisar consistencia.',
+          }];
         }
         return base;
       },
@@ -454,7 +456,7 @@ test('--diagnostics captures attempt diagnostics and sanitizes secrets across al
     assert.equal(text.includes(anthropicLike), false, `sk-ant secret leaked in ${file}`);
     assert.equal(text.includes('secretPayload'), false, `Bearer token leaked in ${file}`);
   }
-  assert.match(loaded['evaluator-output.json'].originalReport.report.suggestions[0], /\[REDACTED\]/);
+  assert.match(loaded['evaluator-output.json'].originalReport.report.issues[0].reason, /\[REDACTED\]/);
 });
 
 test('Controlled defect injection is strictly reproducible and batch limits prevent oversized runs', async (context) => {

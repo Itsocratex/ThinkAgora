@@ -1,6 +1,8 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { compactReport, requestedScope } = require('../test-support/evaluation-wire.cjs');
+const { fullEvaluationScope } = require('../dist/tutoring/validators/evaluation-report.validator.js');
 const { Logger } = require('@nestjs/common');
 const { z } = require('zod');
 const { LangChainAdapter } = require('../dist/llm/adapters/langchain.adapter.js');
@@ -116,7 +118,7 @@ function fixture(context, respond = () => makeReport(), envOverrides = {}) {
   const calls = [];
   const provider = new MockLlmProvider(async (request, options) => {
     calls.push({ request, options });
-    return { output: await respond(), usage: { inputTokens: 8, outputTokens: 12 } };
+    return { output: compactReport(await respond(), requestedScope(request)), usage: { inputTokens: 8, outputTokens: 12 } };
   });
   const llm = new LlmService(provider, new LlmConfig({ ...mockEnv, ...envOverrides }));
   return { evaluator: new EvaluatorAgent(llm), llm, calls };
@@ -127,7 +129,7 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
   const { evaluator, llm, calls } = fixture(context, () => expected);
   const budget = llm.createBudget();
 
-  assert.deepEqual(await evaluator.evaluateLearningPath(input, candidate, budget), expected);
+  assert.deepEqual(await evaluator.evaluateLearningPath(input, candidate, budget), compactReport(expected, fullEvaluationScope(candidate)));
   assert.equal(calls.length, 1);
   assert.equal(budget.snapshot().calls, 1);
   assert.equal(budget.snapshot().retries, 0);
@@ -150,7 +152,7 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
   assert.match(system.content, /posiciones correctas por sí solas no justifican un 0/);
   assert.match(system.content, /pista que permite acertar sin comprender el concepto/);
   assert.match(system.content, /diagnosticPrudence/);
-  assert.match(system.content, /suggestions/);
+  assert.doesNotMatch(system.content, /suggestions/);
   assert.match(system.content, /omite completamente la propiedad targets/);
   assert.match(system.content, /carácter socrático/);
   assert.doesNotMatch(system.content, /Variables|Fútbol|Proporciones|Cocina/);
@@ -163,7 +165,7 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
     '<source_id>p1</source_id>',
     '<document_content>Dos razones equivalentes conservan el mismo cociente.</document_content>',
     '<learning_path_candidate_json>',
-    '&quot;academicJustification&quot;',
+    '"academicJustification"',
   ]) assert.ok(user.content.includes(fragment), fragment);
 });
 
@@ -213,14 +215,14 @@ test('Evaluator returns valid reports containing blocking QUESTION, FEEDBACK and
     },
   ];
   const { evaluator, llm } = fixture(context, () => report);
-  assert.deepEqual(await evaluator.evaluate(input, candidate, llm.createBudget()), report);
+  assert.deepEqual(await evaluator.evaluate(input, candidate, llm.createBudget()), compactReport(report, fullEvaluationScope(candidate)));
 });
 
 test('Evaluator rejects malformed, incomplete or inconsistent reports as INVALID_OUTPUT with 1 call and 0 retries', async (context) => {
   const cases = [
-    ['missing narrativeConsistency', () => {
-      const r = makeReport();
-      delete r.questionChecks[0].criteria.narrativeConsistency;
+    ['missing question verdict', () => {
+      const r = compactReport(makeReport(), fullEvaluationScope(candidate));
+      delete r.questionChecks[0].verdict;
       return r;
     }],
     ['missing distractor feedbackCheck', () => {
@@ -268,7 +270,7 @@ test('Evaluator rejects malformed, incomplete or inconsistent reports as INVALID
       assert.equal(budget.snapshot().calls, 1);
       assert.equal(budget.snapshot().retries, 0);
       assert.equal(diagnostics.length, 1);
-      const structural = ['missing narrativeConsistency', 'non-binary criterion value'].includes(label);
+      const structural = ['missing question verdict', 'non-binary criterion value'].includes(label);
       assert.equal(diagnostics[0].failure.stage, structural ? 'zod' : 'cross_checks');
       assert.ok(diagnostics[0].failure.issues.length > 0);
     });
@@ -302,7 +304,7 @@ test('LangChainAdapter sends the explicit EvaluationResult JSON Schema to Anthro
     seenSchemas.push(tool.input_schema);
     return Response.json({
       id: 'msg_eval_fixture', type: 'message', role: 'assistant', model: mockEnv.LLM_EVALUATOR_MODEL,
-      content: [{ id: 'tool_eval_fixture', type: 'tool_use', name: tool.name, input: report }],
+      content: [{ id: 'tool_eval_fixture', type: 'tool_use', name: tool.name, input: compactReport(report, fullEvaluationScope(candidate)) }],
       stop_reason: 'tool_use', stop_sequence: null,
       usage: { input_tokens: 15, output_tokens: 25 },
     });
@@ -313,11 +315,11 @@ test('LangChainAdapter sends the explicit EvaluationResult JSON Schema to Anthro
   const evaluator = new EvaluatorAgent(llm);
 
   const result = await evaluator.evaluateLearningPath(input, candidate, llm.createBudget());
-  assert.deepEqual(result, report);
+  assert.deepEqual(result, compactReport(report, fullEvaluationScope(candidate)));
   assert.equal(fetch.mock.callCount(), 1);
   assert.deepEqual(seenSchemas[0], z.toJSONSchema(evaluationResultSchema, { io: 'input' }));
-  assert.equal(seenSchemas[0].properties.questionChecks.items.properties.criteria.propertyNames, undefined);
-  assert.ok(seenSchemas[0].properties.questionChecks.items.properties.criteria.properties.narrativeConsistency);
+  assert.equal(seenSchemas[0].properties.questionChecks.items.properties.criteria, undefined);
+  assert.deepEqual(seenSchemas[0].properties.questionChecks.items.properties.verdict.enum, [0, 1]);
 });
 
 test('H-01: normalizes targets: null exclusively on GLOBAL issues without mutating the provider response', async (context) => {
@@ -615,7 +617,7 @@ test('narrativeConsistency regression scenarios (prompt payload + simulated eval
       const result = await evaluator.evaluateLearningPath(footballInput, scenario.cand, llm.createBudget());
       assert.equal(calls.length, 1);
       assert.ok(calls[0].request.messages[1].content.includes('<narrative_theme>Fútbol</narrative_theme>'));
-      assert.equal(result.questionChecks[0].criteria.narrativeConsistency, scenario.expectedScore);
+      assert.equal(result.questionChecks[0].verdict, scenario.expectedScore);
       assert.equal(
         result.issues.some(issue => issue.scope === 'QUESTION' && issue.criterion === 'narrativeConsistency'),
         scenario.expectedScore === 0,
@@ -745,12 +747,25 @@ test('indirectness answer-position pattern scenarios (6 questions, 4 options, si
       reason: 'El enunciado indica directamente la opción correcta.',
       instruction: 'Retirar la indicación de la respuesta del enunciado.',
     },
+    ...require('../experiments/fixtures/evaluator-calibration-references.json').cases.map(reference => ({
+      label: `referencia de calibración ${reference.id}`,
+      positions: ['A', 'B', 'C', 'D', 'A', 'B'],
+      failingIds: reference.expectedQuestionIndirectness === 0 ? ['q5'] : [],
+      reason: reference.rationale,
+      instruction: 'Retirar del enunciado la conclusión que identifica la opción correcta.',
+      reference,
+    })),
   ];
 
   for (const scenario of cases) {
     await context.test(scenario.label, async (subtest) => {
       const cand = makeSixQuestionCandidate(scenario.positions);
       if (scenario.clue) cand.questions[0].statement += ` ${scenario.clue}`;
+      if (scenario.reference) {
+        cand.questions[4].statement = scenario.reference.statement;
+        cand.questions[4].options.forEach((option, index) => { option.text = scenario.reference.options[index]; });
+        assert.equal(cand.questions[4].options[scenario.reference.correctIndex].id, cand.questions[4].correctOptionId);
+      }
       const simulatedReport = makeSixQuestionReport(
         scenario.positions, scenario.failingIds, scenario.reason, scenario.instruction,
       );
@@ -763,7 +778,7 @@ test('indirectness answer-position pattern scenarios (6 questions, 4 options, si
       assert.ok(userPayload.includes('<options_per_question>4</options_per_question>'));
 
       const failedIndirectness = result.questionChecks
-        .filter(check => check.criteria.indirectness === 0)
+        .filter(check => check.verdict === 0)
         .map(check => check.questionId);
       assert.deepEqual(failedIndirectness, scenario.failingIds);
       assert.equal(result.issues.length, scenario.failingIds.length);

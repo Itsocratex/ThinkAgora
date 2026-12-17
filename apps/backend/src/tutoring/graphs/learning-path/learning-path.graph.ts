@@ -6,6 +6,8 @@ import { LlmService } from '../../../llm/llm.service';
 import { LEARNING_PATH_COLLABORATORS } from './learning-path.collaborators';
 import type { LearningPathCollaborators, StructuralValidation } from './learning-path.collaborators';
 import type { LearningPathEvidence } from './learning-path-evidence';
+import { consolidateEvaluation, evaluationProvenance, inspectTargetedRevision } from './evaluation-revision';
+import { fullEvaluationScope } from '../../validators/evaluation-report.validator';
 import {
   evaluationResultSchema,
   fallbackReplacementsSchema,
@@ -17,6 +19,7 @@ import type {
   CorrectionEvidence,
   CorrectionInput,
   EvaluationResult,
+  EvaluationScope,
   LearningPathCandidate,
   LearningPathInput,
   PreparationErrorCode,
@@ -34,6 +37,8 @@ const State = Annotation.Root({
   structure: Annotation<StructuralValidation | null>(),
   report: Annotation<CandidateReport<unknown> | null>(),
   validatedReport: Annotation<CandidateReport<EvaluationResult> | null>(),
+  evaluationScope: Annotation<EvaluationScope | null>(),
+  previousEvaluation: Annotation<EvaluationResult | null>(),
   correction: Annotation<CorrectionInput | null>(),
   correctionRounds: Annotation<0 | 1>(),
   structuralRecoveryUsed: Annotation<boolean>(),
@@ -88,6 +93,8 @@ export class LearningPathGraph {
         structure: null,
         report: null,
         validatedReport: null,
+        evaluationScope: null,
+        previousEvaluation: null,
         correction: null,
         correctionRounds: 0,
         structuralRecoveryUsed: false,
@@ -118,9 +125,7 @@ export class LearningPathGraph {
       for (const { scope, criterion } of report?.issues ?? []) {
         failedCriteria[scope][criterion] = (failedCriteria[scope][criterion] ?? 0) + 1;
       }
-      const affectedDistractors = report?.feedbackChecks.filter(
-        ({ criteria }) => Object.values(criteria).includes(0),
-      ).length;
+      const affectedDistractors = report?.feedbackChecks.filter(({ verdict }) => verdict === 0).length;
       const event = {
         event: 'learning-path.evaluation-decision',
         executionId: state.budget.executionId,
@@ -128,7 +133,7 @@ export class LearningPathGraph {
         correctionRounds: state.correctionRounds,
         structuralRecoveryUsed: state.structuralRecoveryUsed,
         evaluation: state.correctionRounds === 0 ? 'initial' : 'reevaluation',
-        stage, decision, code, reason, failedCriteria,
+        stage, decision, code, reason, failedCriteria, evaluationScope: state.evaluationScope,
         ...(affectedDistractors === undefined ? {} : { affectedDistractors }),
         ...(substitutedDistractors === undefined ? {} : { substitutedDistractors }),
       };
@@ -218,13 +223,14 @@ export class LearningPathGraph {
       })
       .addNode('evaluate', async (state) => {
         if (!state.candidate || !state.structure?.valid) return { result: errorResult('INVALID_CANDIDATE') };
+        const evaluationScope = state.evaluationScope ?? fullEvaluationScope(state.candidate, state.candidateRevision);
         try {
           this.llm.assertCanGenerate('evaluator', state.budget);
-          state.evidence?.evaluationInputs.push(state.candidateRevision);
+          state.evidence?.evaluationInputs.push(evaluationScope);
           const report = await evaluator.evaluate(
-            structuredClone(state.input), structuredClone(state.candidate), state.budget,
+            structuredClone(state.input), structuredClone(state.candidate), state.budget, structuredClone(evaluationScope),
           );
-          return { report: { candidateRevision: state.candidateRevision, report } };
+          return { evaluationScope, report: { candidateRevision: state.candidateRevision, report } };
         } catch (error) {
           const result = agentError(error, 'INVALID_REPORT');
           logEvaluationDecision(state, 'evaluate', 'REJECT', result.error.code, result.error.llmCode ?? result.error.code);
@@ -232,13 +238,13 @@ export class LearningPathGraph {
         }
       })
       .addNode('validateReport', (state) => {
-        if (!state.candidate || state.report?.candidateRevision !== state.candidateRevision) {
+        if (!state.candidate || !state.evaluationScope || state.report?.candidateRevision !== state.candidateRevision) {
           logEvaluationDecision(state, 'validate-report', 'REJECT', 'INVALID_REPORT', 'REPORT_REVISION_MISMATCH');
           return { result: errorResult('INVALID_REPORT') };
         }
         const parsed = evaluationResultSchema.safeParse(state.report.report);
         const valid = parsed.success && validation.validateReport(
-          structuredClone(state.input), structuredClone(state.candidate), structuredClone(parsed.data),
+          structuredClone(state.input), structuredClone(state.candidate), structuredClone(parsed.data), structuredClone(state.evaluationScope),
         );
         if (parsed.success) state.evidence?.reports.push({
           candidateRevision: state.candidateRevision, content: parsed.data, valid,
@@ -249,7 +255,16 @@ export class LearningPathGraph {
           );
           return { result: errorResult('INVALID_REPORT') };
         }
-        return { validatedReport: { candidateRevision: state.candidateRevision, report: parsed.data } };
+        const previous = state.previousEvaluation;
+        if (state.evaluationScope.mode === 'LOCAL' && (!previous || previous.scope.candidateRevision !== state.candidateRevision - 1)) {
+          logEvaluationDecision(state, 'validate-report', 'REJECT', 'INVALID_REPORT', 'MISSING_PREVIOUS_EVALUATION');
+          return { result: errorResult('INVALID_REPORT') };
+        }
+        const report = previous ? consolidateEvaluation(state.candidate, previous, parsed.data) : parsed.data;
+        state.evidence?.evaluationProvenance.push(
+          evaluationProvenance(report, state.evaluationScope, previous?.scope.candidateRevision),
+        );
+        return { validatedReport: { candidateRevision: state.candidateRevision, report } };
       })
       .addNode('decide', (state) => {
         const report = state.validatedReport?.report;
@@ -259,8 +274,8 @@ export class LearningPathGraph {
           return { result: errorResult('INVALID_REPORT') };
         }
         const questionsAndGlobalPass = Object.values(report.globalChecks).every(value => value === 1)
-          && report.questionChecks.every(({ criteria }) => Object.values(criteria).every(value => value === 1));
-        const failedDistractors = report.feedbackChecks.filter(({ criteria }) => Object.values(criteria).includes(0));
+          && report.questionChecks.every(({ verdict }) => verdict === 1);
+        const failedDistractors = report.feedbackChecks.filter(({ verdict }) => verdict === 0);
         if (questionsAndGlobalPass && failedDistractors.length === 0 && report.issues.length === 0) {
           logEvaluationDecision(state, 'decide', 'APPROVE', 'APPROVED', 'ALL_CRITERIA_PASS');
           return { result: { status: 'APPROVED', learningPath: state.candidate, fallbackTargets: [] } as const };
@@ -294,6 +309,8 @@ export class LearningPathGraph {
           structure: null,
           report: null,
           validatedReport: null,
+          evaluationScope: null,
+          previousEvaluation: null,
           correction: null,
         };
         let stage = pedagogical ? 'verify-correction-budget' : 'correct';
@@ -331,7 +348,31 @@ export class LearningPathGraph {
               receivedCount: replacements.data.questionReplacements.length,
             }) };
           }
-          return { ...reset, candidate: applied.candidate, candidateRevision: state.candidateRevision + 1 };
+          const revision = learningPathCandidateSchema.safeParse(applied.candidate);
+          const checked = revision.success && inspectTargetedRevision(
+            correction.candidate, revision.data, correction.authorizedQuestionIds,
+          );
+          if (!revision.success || !checked) {
+            return { ...reset, ...correctionFailure(state, 'apply-replacements', failure, { reason: 'REVISION_INVARIANTS' }) };
+          }
+          if (!checked.modifiedQuestionIds.length) {
+            logEvaluationDecision(state, 'decide', 'REJECT', 'PERSISTENT_DEFECTS', 'NO_QUESTION_CHANGED');
+            return { ...reset, result: errorResult('PERSISTENT_DEFECTS') };
+          }
+          const candidateRevision = state.candidateRevision + 1;
+          const previous = state.validatedReport?.report;
+          const local = previous && checked.modifiedQuestionIds.length < revision.data.questions.length
+            && previous.issues.every(issue => issue.scope !== 'GLOBAL');
+          state.evidence?.decisions.push({
+            stage: 'apply-replacements', candidateRevision, ...checked, nextEvaluation: local ? 'LOCAL' : 'FULL',
+          });
+          return {
+            ...reset, candidate: revision.data, candidateRevision,
+            ...(local ? {
+              evaluationScope: { mode: 'LOCAL' as const, candidateRevision, questionIds: checked.modifiedQuestionIds },
+              previousEvaluation: previous,
+            } : {}),
+          };
         } catch (error) {
           return { ...reset, ...correctionFailure(state, stage, agentError(error, 'INVALID_CORRECTION')) };
         }
@@ -352,9 +393,9 @@ export class LearningPathGraph {
           targetKey(questionId, optionId),
           { scope: 'FEEDBACK' as const, questionId, optionId },
         ]));
-        const checks = new Map(report.feedbackChecks.map(check => [targetKey(check.questionId, check.optionId), check.criteria]));
-        if (issues.some(issue => checks.get(targetKey(issue.questionId, issue.optionId))?.[issue.criterion] !== 0)
-          || [...checks].some(([key, criteria]) => Object.values(criteria).includes(0) && !targets.has(key))) {
+        const checks = new Map(report.feedbackChecks.map(check => [targetKey(check.questionId, check.optionId), check.verdict]));
+        if (issues.some(issue => checks.get(targetKey(issue.questionId, issue.optionId)) !== 0)
+          || [...checks].some(([key, verdict]) => verdict === 0 && !targets.has(key))) {
           return rejectFallback('INVALID_REPORT', 'FEEDBACK_ISSUES_MISMATCH');
         }
 

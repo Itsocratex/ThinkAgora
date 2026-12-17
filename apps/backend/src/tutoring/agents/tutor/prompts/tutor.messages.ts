@@ -45,10 +45,18 @@ export function generationMessage(input: LearningPathInput): string {
 }
 
 export function correctionMessage(input: CorrectionInput): string {
-  const { learningPathInput, mode, ...context } = input;
+  const { learningPathInput, mode } = input;
+  const detail = input.mode === 'TARGETED' ? {
+    authorizedQuestionIds: input.authorizedQuestionIds,
+    ...('issues' in input ? { issues: input.issues } : { diagnostics: input.diagnostics }),
+    conceptualPlan: input.candidate.conceptualPlan,
+    ...(!learningPathInput.predefinedNarrative ? { narrativeContext: input.candidate.narrativeContext } : {}),
+    questions: input.candidate.questions.filter(question => input.authorizedQuestionIds.includes(question.id)),
+  } : 'cause' in input ? { cause: input.cause }
+    : 'issues' in input ? { issues: input.issues } : { diagnostics: input.diagnostics };
   return `${inputXml(learningPathInput)}
 <datos_de_correccion>
 <modo>${escapeXml(mode)}</modo>
-<detalle_json>${escapeXmlText(JSON.stringify(context))}</detalle_json>
+<detalle_json>${escapeXmlText(JSON.stringify(detail))}</detalle_json>
 </datos_de_correccion>`;
 }

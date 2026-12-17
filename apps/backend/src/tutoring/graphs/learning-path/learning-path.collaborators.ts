@@ -5,6 +5,7 @@ import type {
   CorrectionOutput,
   CorrectionPlan,
   EvaluationResult,
+  EvaluationScope,
   FallbackReplacements,
   FeedbackIssue,
   LearningPathCandidate,
@@ -26,11 +27,11 @@ export interface LearningPathCollaborators {
     correct(input: CorrectionInput, budget: LlmBudget): Promise<CorrectionOutput>;
   };
   evaluator: {
-    evaluate(input: LearningPathInput, candidate: LearningPathCandidate, budget: LlmBudget): Promise<EvaluationResult>;
+    evaluate(input: LearningPathInput, candidate: LearningPathCandidate, budget: LlmBudget, scope: EvaluationScope): Promise<EvaluationResult>;
   };
   validation: {
     validateCandidate(input: LearningPathInput, candidate: LearningPathCandidate): StructuralValidation;
-    validateReport(input: LearningPathInput, candidate: LearningPathCandidate, report: EvaluationResult): boolean;
+    validateReport(input: LearningPathInput, candidate: LearningPathCandidate, report: EvaluationResult, scope: EvaluationScope): boolean;
     planCorrection(input: LearningPathInput, candidate: LearningPathCandidate, evidence: CorrectionEvidence): CorrectionPlan | null;
     applyCorrection(
       input: Extract<CorrectionInput, { mode: 'TARGETED' }>,
