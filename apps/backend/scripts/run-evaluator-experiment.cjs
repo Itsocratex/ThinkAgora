@@ -17,6 +17,7 @@ const { LlmService } = require('../dist/llm/llm.service.js');
 const { EvaluatorAgent } = require('../dist/tutoring/agents/evaluator/evaluator.agent.js');
 const { EvaluatorInputError, validateEvaluationInput } = require('../dist/tutoring/agents/evaluator/evaluator.input.js');
 const { EVALUATOR_PROMPT_VERSION } = require('../dist/tutoring/agents/evaluator/prompts/evaluator.prompt.js');
+const { EVALUATOR_OUTPUT_VERSION } = require('../dist/tutoring/agents/evaluator/evaluator.output.js');
 const { TutorAgent } = require('../dist/tutoring/agents/tutor/tutor.agent.js');
 const { TUTOR_PROMPT_VERSION, TUTOR_CORRECTION_PROMPT_VERSION } = require('../dist/tutoring/agents/tutor/prompts/tutor.prompt.js');
 const { LearningPathGraph } = require('../dist/tutoring/graphs/learning-path/learning-path.graph.js');
@@ -347,24 +348,19 @@ function buildDefaultSimulatedCandidate(input) {
 }
 
 function buildNeutralSimulatedReport(candidate) {
-  const makeCriteria = (keys) => Object.fromEntries(keys.map(key => [key, 1]));
   return {
     rubricVersion: RUBRIC_VERSION,
-    formatVersion: EVALUATION_REPORT_VERSION,
+    formatVersion: EVALUATOR_OUTPUT_VERSION,
     scope: fullEvaluationScope(candidate),
-    questionChecks: candidate.questions.map(question => ({
-      questionId: question.id,
-      verdict: 1,
-    })),
-    feedbackChecks: candidate.questions.flatMap(question =>
+    evaluatedQuestionIds: candidate.questions.map(question => question.id),
+    evaluatedDistractors: candidate.questions.flatMap(question =>
       question.options
         .filter(option => option.id !== question.correctOptionId)
         .map(option => ({
           questionId: question.id,
           optionId: option.id,
-          verdict: 1,
         }))),
-    globalChecks: makeCriteria(GLOBAL_CRITERIA),
+    evaluatedGlobalCriteria: [...GLOBAL_CRITERIA],
     issues: [],
   };
 }
@@ -1602,15 +1598,11 @@ function calibrationMock(original, scenario) {
     report.scope = scope;
     const { scope: issueScope, criterion } = scenario.expected;
     if (scope.candidateRevision === 1 && issueScope) {
-      const checks = issueScope === 'QUESTION' ? report.questionChecks : report.feedbackChecks;
-      const target = checks.find(check => check.questionId === scenario.questionId
-        && (issueScope === 'QUESTION' || check.optionId === scenario.optionId));
-      target.verdict = 0;
       report.issues.push({
-        scope: issueScope, criterion, questionId: target.questionId,
-        ...(target.optionId ? { optionId: target.optionId } : {}),
+        scope: issueScope, criterion, questionId: scenario.questionId,
+        ...(issueScope === 'FEEDBACK' ? { optionId: scenario.optionId } : {}),
         reason: scenario.rationale, correctionInstruction: 'Restaurar la validez del elemento señalado.',
-      });
+      }, ...(scenario.simulatedRegressionFindings ?? []));
     }
     return { output: report, usage: { inputTokens: 180, outputTokens: 95 } };
   };
@@ -1692,7 +1684,7 @@ async function runCalibration(parsed, overrides) {
   const metrics = evidence.budget?.snapshot() ?? null;
   const knownTariff = attempts.length > 0 && (parsed.mode === 'simulated' || attempts.every(({ model }) => model === 'claude-sonnet-4-6'));
   const versions = { evaluator: EVALUATOR_PROMPT_VERSION, tutorCorrection: TUTOR_CORRECTION_PROMPT_VERSION,
-    rubric: RUBRIC_VERSION, report: EVALUATION_REPORT_VERSION };
+    rubric: RUBRIC_VERSION, report: EVALUATION_REPORT_VERSION, evaluatorOutput: EVALUATOR_OUTPUT_VERSION };
   const status = result.status === 'ERROR' && !initial ? 'ERROR' : matched ? 'COMPLETED' : 'FAILED';
   const statusReason = matched ? 'EXPECTED_OUTCOME' : result.error?.code ?? 'CALIBRATION_MISMATCH';
   const { academicContext, ...context } = input;

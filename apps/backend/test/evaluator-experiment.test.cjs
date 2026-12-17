@@ -105,6 +105,7 @@ test('single-case calibration reuses the published candidate and exercises fallb
     assert.equal(summary.matched, true);
     assert.equal(summary.action, scenario.expected.action);
     assert.equal(summary.falseApproval, null);
+    assert.equal(summary.versions.evaluatorOutput, 'EvaluationReport-v3');
     const { variant, revisionHashes, original: recorded } = loaded['tutor-output.json'];
     assert.deepEqual(recorded, original);
     assert.deepEqual(variant.questions.filter((question, index) => JSON.stringify(question) !== JSON.stringify(original.questions[index]))
@@ -113,6 +114,20 @@ test('single-case calibration reuses the published candidate and exercises fallb
     const metrics = loaded['execution-trace.json'].metrics;
     assert.equal(metrics.calls, scenario.expected.action === 'LOCAL' ? 3 : 1);
     assert.equal(inputs.scopes[0].mode, 'FULL');
+    if (scenario.id === 'CAL-01') {
+      const { reports } = loaded['evaluator-output.json'];
+      const [first] = reports;
+      assert.equal(first.valid, true);
+      assert.equal(first.content.formatVersion, 'EvaluationReport-v2');
+      assert.deepEqual(first.content.issues.map(({ scope, questionId, optionId, criterion }) =>
+        [scope, questionId, optionId, criterion]), [
+        ['FEEDBACK', 'q1', 'B', 'indirectness'], ['FEEDBACK', 'q1', 'B', 'diagnosticPrudence'],
+      ]);
+      assert.equal(first.content.questionChecks.find(item => item.questionId === 'q1').verdict, 1);
+      assert.equal(first.content.feedbackChecks.find(item => item.questionId === 'q1' && item.optionId === 'B').verdict, 0);
+      assert.deepEqual(loaded['backend-validation.json'].result.fallbackTargets,
+        [{ scope: 'FEEDBACK', questionId: 'q1', optionId: 'B' }]);
+    }
     if (scenario.expected.action === 'LOCAL') {
       assert.deepEqual(inputs.scopes[1], { mode: 'LOCAL', candidateRevision: 2, questionIds: [scenario.questionId] });
       const [before, after] = revisionHashes.map(({ questions }) =>
@@ -204,8 +219,7 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
       evaluatorCallCount++;
       if (evaluatorCallCount === 2) {
         const report = structuredClone(base.output);
-        const targetCheck = report.feedbackChecks[0];
-        targetCheck.verdict = 0;
+        const targetCheck = report.evaluatedDistractors[0];
         report.issues.push(
           {
             scope: 'FEEDBACK',
@@ -290,7 +304,7 @@ test('Sequential flow preserves exact Tutor candidate, identical academicContext
 
   // 4. Separate models, prompt versions, rubric version, and no raw diagnostics without --diagnostics.
   assert.equal(tutorArt.promptVersion, TUTOR_PROMPT_VERSION);
-  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v4');
+  assert.equal(evalOutArt.promptVersion, 'EvaluatorPrompt-v5');
   assert.equal(evalOutArt.rubricVersion, 'D11.5-v2');
   assert.notEqual(summary.models.tutor.effective, summary.models.evaluator.effective);
   assert.equal('rawProviderDiagnostics' in traceArt, false);
@@ -303,7 +317,6 @@ test('A pedagogically negative report (valid D11.5-v2 zeros + issues) finishes C
     const base = await defaultResponder(request);
     if (request.agent === 'evaluator') {
       const report = structuredClone(base.output);
-      report.globalChecks.coverage = 0;
       report.issues.push({
         scope: 'GLOBAL',
         criterion: 'coverage',
@@ -487,7 +500,6 @@ test('--diagnostics captures attempt diagnostics and sanitizes secrets across al
       mockResponder: async ({ request, defaultResponder }) => {
         const base = await defaultResponder(request);
         if (request.agent === 'evaluator') {
-          base.output.globalChecks.coherence = 0;
           base.output.issues = [{
             scope: 'GLOBAL', criterion: 'coherence',
             reason: `Nota con clave ${anthropicLike}, header x-api-key: ${envSecret} y ${bearerLike}`,

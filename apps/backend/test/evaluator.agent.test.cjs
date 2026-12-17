@@ -1,7 +1,7 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { compactReport, requestedScope } = require('../test-support/evaluation-wire.cjs');
+const { compactReport, evaluatorWire, requestedScope } = require('../test-support/evaluation-wire.cjs');
 const { fullEvaluationScope } = require('../dist/tutoring/validators/evaluation-report.validator.js');
 const { Logger } = require('@nestjs/common');
 const { LangChainAdapter } = require('../dist/llm/adapters/langchain.adapter.js');
@@ -114,7 +114,7 @@ function fixture(context, respond = () => makeReport(), envOverrides = {}) {
   const calls = [];
   const provider = new MockLlmProvider(async (request, options) => {
     calls.push({ request, options });
-    return { output: compactReport(await respond(), requestedScope(request)), usage: { inputTokens: 8, outputTokens: 12 } };
+    return { output: evaluatorWire(await respond(), requestedScope(request)), usage: { inputTokens: 8, outputTokens: 12 } };
   });
   const llm = new LlmService(provider, new LlmConfig({ ...mockEnv, ...envOverrides }));
   return { evaluator: new EvaluatorAgent(llm), llm, calls };
@@ -145,7 +145,9 @@ test('Evaluator makes one ordinary call with versioned prompt, academic sources,
   assert.match(system.content, /defecto sustantivo/);
   assert.match(system.content, /única respuesta correcta defendible/);
   assert.match(system.content, /aplicaciones sencillas propias de Fundamentos/);
-  assert.match(system.content, /posiciones correctas por sí solas no justifican un 0/);
+  assert.match(system.content, /posiciones correctas por sí solas no justifican un hallazgo/);
+  assert.ok(system.content.replace(/\s+/g, ' ').includes(
+    'Un defecto de feedback no constituye por sí mismo un defecto de pregunta. Backend determinará los veredictos a partir de los hallazgos.'));
   assert.ok(system.content.replace(/\s+/g, ' ').includes(
     'Una diferencia de extensión entre alternativas no constituye por sí sola un defecto bloqueante.'));
   assert.match(system.content, /incompatibilidad gramatical/);
@@ -219,9 +221,9 @@ test('Evaluator returns valid reports containing blocking QUESTION, FEEDBACK and
 
 test('Evaluator rejects malformed, incomplete or inconsistent reports as INVALID_OUTPUT with 1 call and 0 retries', async (context) => {
   const cases = [
-    ['missing question verdict', () => {
-      const r = compactReport(makeReport(), fullEvaluationScope(candidate));
-      delete r.questionChecks[0].verdict;
+    ['missing question coverage', () => {
+      const r = evaluatorWire(makeReport(), fullEvaluationScope(candidate));
+      delete r.evaluatedQuestionIds;
       return r;
     }],
     ['missing distractor feedbackCheck', () => {
@@ -234,22 +236,32 @@ test('Evaluator rejects malformed, incomplete or inconsistent reports as INVALID
       r.feedbackChecks.push({ ...structuredClone(r.feedbackChecks[0]), optionId: 'A' });
       return r;
     }],
-    ['zero without corresponding issue', () => {
-      const r = makeReport();
-      r.feedbackChecks[1].criteria.usefulness = 0;
+    ['missing global coverage', () => {
+      const r = evaluatorWire(makeReport(), fullEvaluationScope(candidate));
+      r.evaluatedGlobalCriteria.pop();
       return r;
     }],
-    ['issue for passing criterion', () => {
-      const r = makeReport();
+    ['duplicate global coverage', () => {
+      const r = evaluatorWire(makeReport(), fullEvaluationScope(candidate));
+      r.evaluatedGlobalCriteria[0] = r.evaluatedGlobalCriteria[1];
+      return r;
+    }],
+    ['wrong candidate revision', () => {
+      const r = evaluatorWire(makeReport(), fullEvaluationScope(candidate));
+      r.scope.candidateRevision++;
+      return r;
+    }],
+    ['issue for unknown distractor', () => {
+      const r = evaluatorWire(makeReport(), fullEvaluationScope(candidate));
       r.issues.push({
-        scope: 'FEEDBACK', questionId: 'q1', optionId: 'B', criterion: 'clarity',
+        scope: 'FEEDBACK', questionId: 'q1', optionId: 'unknown', criterion: 'clarity',
         reason: 'Inconsistente.', correctionInstruction: 'Corregir.',
       });
       return r;
     }],
-    ['non-binary criterion value', () => {
-      const r = makeReport();
-      r.globalChecks.coherence = 0.5;
+    ['unknown global criterion', () => {
+      const r = evaluatorWire(makeReport(), fullEvaluationScope(candidate));
+      r.evaluatedGlobalCriteria[0] = 'unknown';
       return r;
     }],
     ['unknown questionId', () => {
@@ -269,7 +281,7 @@ test('Evaluator rejects malformed, incomplete or inconsistent reports as INVALID
       assert.equal(budget.snapshot().calls, 1);
       assert.equal(budget.snapshot().retries, 0);
       assert.equal(diagnostics.length, 1);
-      const structural = ['missing question verdict', 'non-binary criterion value'].includes(label);
+      const structural = ['missing question coverage', 'unknown global criterion'].includes(label);
       assert.equal(diagnostics[0].failure.stage, structural ? 'zod' : 'cross_checks');
       assert.ok(diagnostics[0].failure.issues.length > 0);
     });
@@ -305,13 +317,13 @@ test('Anthropic native schema requires correctionInstruction in every scope and 
     { scope: 'FEEDBACK', questionId: 'q1', optionId: 'B', criterion: 'indirectness', reason, correctionInstruction: instruction },
     { scope: 'GLOBAL', criterion: 'coverage', reason: 'Concepto omitido.', correctionInstruction: instruction },
   );
-  const report = compactReport(legacy, fullEvaluationScope(candidate));
+  const report = evaluatorWire(legacy, fullEvaluationScope(candidate));
   const missing = structuredClone(report);
   const privateExcerpt = 'Jaguar violeta guarda las fichas cifradas durante la noche';
   missing.issues[1].reason += ` ${privateExcerpt.toUpperCase()} sk-ant-private-fixture-123456789`;
   delete missing.issues[1].correctionInstruction;
   const inconsistent = structuredClone(report);
-  inconsistent.feedbackChecks[0].verdict = 1;
+  inconsistent.evaluatedDistractors.pop();
   const malformed = '{"issues":[{"reason":"Hallazgo recuperable del modelo."}';
   const unsafe = '{"issues":[{"reason":"<thinking>contenido reservado</thinking>"}';
   const bodies = [JSON.stringify(report), JSON.stringify(missing), JSON.stringify(inconsistent), malformed, unsafe];
@@ -334,13 +346,18 @@ test('Anthropic native schema requires correctionInstruction in every scope and 
   const evaluator = new EvaluatorAgent(llm);
 
   const result = await evaluator.evaluateLearningPath(input, candidate, llm.createBudget());
-  assert.deepEqual(result, report);
+  assert.deepEqual(result, compactReport(legacy, fullEvaluationScope(candidate)));
   const body = seenBodies[0];
   assert.equal(body.model, 'claude-sonnet-4-6');
   assert.ok(!body.tools?.length);
   assert.equal(body.output_config.format.type, 'json_schema');
   const schema = body.output_config.format.schema;
   assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.formatVersion.const, 'EvaluationReport-v3');
+  assert.deepEqual(schema.properties.evaluatedDistractors.items.required, ['questionId', 'optionId']);
+  assert.equal(schema.properties.questionChecks, undefined);
+  assert.equal(schema.properties.feedbackChecks, undefined);
+  assert.equal(schema.properties.globalChecks, undefined);
   const variants = schema.properties.issues.items.anyOf;
   assert.deepEqual(variants.map(({ properties }) => properties.scope.const), ['QUESTION', 'FEEDBACK', 'GLOBAL']);
   for (const variant of variants) {
@@ -356,7 +373,7 @@ test('Anthropic native schema requires correctionInstruction in every scope and 
   assert.equal(fetch.mock.callCount(), 5);
   const [schemaFailure, crossCheck, parsing, omitted] = budget.invalidOutputs;
   assert.deepEqual(budget.invalidOutputs.map(record => record.attempt), [1, 2, 3, 4]);
-  assert.equal(schemaFailure.schemaVersion, 'EvaluationReport-v2');
+  assert.equal(schemaFailure.schemaVersion, 'EvaluationReport-v3');
   assert.equal(schemaFailure.candidateRevision, 1);
   assert.equal(schemaFailure.failure.issues[0].missing, true);
   assert.match(schemaFailure.content.issues[1].reason, /El feedback revela la solución del distractor/);

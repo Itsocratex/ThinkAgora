@@ -16,7 +16,7 @@ const { SESSION_REPOSITORY } = require('../dist/sessions/repositories/session.re
 const { RUBRIC_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
 const { DETERMINISTIC_FALLBACK_FEEDBACK } = require('../dist/tutoring/validators/learning-path.validator.js');
 
-const { compactReport, requestedScope } = require('../test-support/evaluation-wire.cjs');
+const { evaluatorWire, requestedScope } = require('../test-support/evaluation-wire.cjs');
 const { tutorWire } = require('../test-support/tutor-wire.cjs');
 
 function mockSessionLlm(respond) {
@@ -24,7 +24,7 @@ function mockSessionLlm(respond) {
     const response = await respond(request, options);
     return {
       ...response, output: request.agent === 'tutor'
-        ? tutorWire(response.output, true) : compactReport(response.output, requestedScope(request)),
+        ? tutorWire(response.output, true) : evaluatorWire(response.output, requestedScope(request)),
     };
   });
 }
@@ -914,11 +914,10 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
         if (responses.length === 1) output = malformedTutor;
         else if (request.agent === 'tutor') output = tutorWire(candidate, true);
         else {
-          output = compactReport(makePassingReport(candidate), requestedScope(request));
+          output = evaluatorWire(makePassingReport(candidate), requestedScope(request));
           if (mode !== 'write-failure') {
-            output.feedbackChecks[0].verdict = 0;
             output.issues.push({
-              scope: 'FEEDBACK', questionId: output.feedbackChecks[0].questionId, optionId: output.feedbackChecks[0].optionId,
+              scope: 'FEEDBACK', questionId: output.evaluatedDistractors[0].questionId, optionId: output.evaluatedDistractors[0].optionId,
               criterion: 'indirectness', reason: 'El mensaje repite la respuesta correcta.',
             });
           }
@@ -1017,7 +1016,7 @@ test('Wired TutoringModule supports targeted correction, enforces 1-round limit,
     assert.equal(rejected.outcome, 'INVALID_OUTPUT');
     assert.deepEqual(rejected.failure, {
       stage: 'cross_checks', reason: 'INCONSISTENT_EVALUATION_REPORT',
-      issues: [{ path: ['questionChecks'], code: 'custom' }],
+      issues: [{ path: ['evaluatedQuestionIds'], code: 'custom' }],
     });
     assert.doesNotMatch(JSON.stringify(session), /executionId|cross_checks|questionChecks|INVALID_OUTPUT/);
   });

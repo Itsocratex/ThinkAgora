@@ -1,4 +1,5 @@
 const { EVALUATION_REPORT_VERSION } = require('../dist/tutoring/graphs/learning-path/learning-path.contracts.js');
+const { EVALUATOR_OUTPUT_VERSION } = require('../dist/tutoring/agents/evaluator/evaluator.output.js');
 
 function requestedScope(request) {
   const json = /<evaluation_scope_json>(.*?)<\/evaluation_scope_json>/s.exec(request.messages[1].content)[1];
@@ -20,4 +21,17 @@ function compactReport(report, scope) {
   };
 }
 
-module.exports = { requestedScope, compactReport };
+function evaluatorWire(report, scope) {
+  const compact = compactReport(report, scope);
+  if (!compact?.questionChecks || compact.formatVersion !== EVALUATION_REPORT_VERSION) return compact;
+  return {
+    formatVersion: EVALUATOR_OUTPUT_VERSION,
+    rubricVersion: compact.rubricVersion, scope: compact.scope,
+    evaluatedQuestionIds: compact.questionChecks.map(({ questionId }) => questionId),
+    evaluatedDistractors: compact.feedbackChecks.map(({ questionId, optionId }) => ({ questionId, optionId })),
+    evaluatedGlobalCriteria: Object.keys(compact.globalChecks),
+    issues: compact.issues,
+  };
+}
+
+module.exports = { requestedScope, compactReport, evaluatorWire };

@@ -82,7 +82,7 @@ npm run build
 node --env-file=.env dist/main.js
 ```
 
-Levanta Frontend con la configuración anterior y abre una sesión de Variables. El flujo ordinario usa `TutorPrompt-v5`, `TutorCorrectionPrompt-v7`, `EvaluatorPrompt-v4` y el formato `EvaluationReport-v2` con la rúbrica `D11.5-v2`. Sigue las interacciones hasta `COMPLETED` si la preparación publica el recorrido.
+Levanta Frontend con la configuración anterior y abre una sesión de Variables. El flujo ordinario usa `TutorPrompt-v5`, `TutorCorrectionPrompt-v7` y `EvaluatorPrompt-v5` con la rúbrica `D11.5-v2`. El Evaluador emite `EvaluationReport-v3` y Backend deriva los veredictos del informe interno `EvaluationReport-v2`. Sigue las interacciones hasta `COMPLETED` si la preparación publica el recorrido.
 
 La captura local es optativa en ambos modos y se desactiva en producción. Por cada preparación resuelta, incluso si termina en `ERROR`, guarda un directorio `apps/backend/.artifacts/generated-sessions/<fecha-UTC>--<sessionId>--<executionId>/`, excluido de Git. Los JSON planos de ejecuciones anteriores permanecen en su ubicación.
 
@@ -90,7 +90,7 @@ La captura local es optativa en ambos modos y se desactiva en producción. Por c
 | --- | --- |
 | `input.json` | Tema, objetivo, configuración narrativa e identificadores y SHA-256 de las fuentes. |
 | `tutor-output.json` | Candidatos estructurados por revisión y reemplazos dirigidos asociados a su revisión base. |
-| `evaluator-input.json` y `evaluator-output.json` | Alcance e IDs evaluados por revisión, informes compactos y su validez contextual, y veredictos consolidados con su revisión de origen. Tutor-only registra `NOT_RUN`. |
+| `evaluator-input.json` y `evaluator-output.json` | Alcance e IDs evaluados por revisión, informes internos con veredictos derivados y validez contextual, y procedencia de los veredictos consolidados. La captura de salida inválida conserva la versión y el formato recibidos del proveedor. Tutor-only registra `NOT_RUN`. |
 | `backend-validation.json` | Decisiones, hallazgos, diagnósticos y hashes antes y después de un reemplazo dirigido. |
 | `execution-trace.json` | Intentos, versiones, modelos, latencias, tokens disponibles y presupuesto. |
 | `summary.json` | Resultado terminal, versión de rúbrica y recorrido publicado cuando exista. Se escribe al final. |
@@ -130,6 +130,8 @@ Para repetir CAL-01 con evidencia detallada cuando se autorice el consumo:
 ```powershell
 npm run experiment:evaluator -- --calibration=CAL-01 --live --diagnostics
 ```
+
+La ejecución `84be289d-870a-4197-9d43-96e7edb281cf` detectó dos hallazgos de feedback en `q1/B` y además marcó `q1` en cero sin un hallazgo de pregunta, por lo que se rechazó el informe anterior. La regresión simulada entrega ambos hallazgos en el formato nuevo. Backend conserva `q1` aprobada, marca `q1/B` como rechazado y aplica el fallback al único distractor afectado.
 
 Los casos CAL-01 y CAL-04 esperan una llamada. Los casos con reemplazo y reevaluación esperan tres. El máximo por caso es tres llamadas ordinarias y un reintento técnico compartido. La calibración reutiliza el candidato inicial y bloquea la regeneración completa. Si el Evaluador devuelve hallazgos adicionales, se conservan para revisión.
 

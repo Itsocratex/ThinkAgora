@@ -1,7 +1,7 @@
 require('reflect-metadata');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { compactReport, requestedScope } = require('../test-support/evaluation-wire.cjs');
+const { compactReport, evaluatorWire, requestedScope } = require('../test-support/evaluation-wire.cjs');
 const { tutorWire } = require('../test-support/tutor-wire.cjs');
 const { Logger } = require('@nestjs/common');
 const { Test } = require('@nestjs/testing');
@@ -161,7 +161,7 @@ async function createIntegratedGraph(context, respond, options = {}) {
   const provider = new MockLlmProvider(async (request, callOptions) => {
     calls.push({ agent: request.agent, promptVersion: request.promptVersion, userMessage: request.messages[1].content });
     const output = await respond({ request, callOptions, callNumber: calls.length });
-    return { output: request.agent === 'tutor' ? tutorWire(output) : compactReport(output, requestedScope(request)), usage: { inputTokens: 10, outputTokens: 10 } };
+    return { output: request.agent === 'tutor' ? tutorWire(output) : evaluatorWire(output, requestedScope(request)), usage: { inputTokens: 10, outputTokens: 10 } };
   });
   const llm = new LlmService(provider, new LlmConfig({ ...mockEnv, ...options.env }));
   const tutor = new TutorAgent(llm);
@@ -382,7 +382,7 @@ test('Reevaluation failure after correction never reuses the prior candidate rep
   let tutorCalls = 0;
   let evaluatorCalls = 0;
   const brokenSecondReport = makeReport('feedback');
-  brokenSecondReport.issues = [];
+  brokenSecondReport.feedbackChecks.shift();
 
   const { graph, calls, events } = await createIntegratedGraph(context, ({ request }) => {
     if (request.agent === 'tutor') {

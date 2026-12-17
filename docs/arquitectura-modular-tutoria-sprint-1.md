@@ -36,7 +36,7 @@ El diseño toma como fuente `docs/arquitectura.md`, `docs/decisiones/README.md` 
 `LearningPathValidator` implementa las operaciones deterministas requeridas por `LearningPathGraph` para `D11.5-v2`.
 
 - `validateCandidate`: valida el candidato contra Zod y verifica `questionCount`, `optionsPerQuestion`, unicidad de IDs (fuentes, conceptos, preguntas y opciones), referencias válidas en `conceptIds`, `sourceIds` y `correctOptionId`, ausencia de `feedback`/`possibleMisconception` en la opción correcta y presencia obligatoria de ambos en cada distractor.
-- `validateReport` comprueba la versión del informe, la rúbrica, la revisión y el alcance solicitado. Cada pregunta y cada distractor requieren exactamente un veredicto. Un veredicto negativo exige al menos un hallazgo de criterio y uno positivo exige que no haya hallazgos para ese elemento. Los tres criterios globales requieren veredictos individuales.
+- `EvaluatorAgent` valida la cobertura de preguntas, distractores y criterios globales de la salida `EvaluationReport-v3`. Después deriva el informe interno `EvaluationReport-v2`. `validateReport` sigue verificando en el grafo la revisión, el alcance y la correspondencia entre veredictos y hallazgos.
 - `planCorrection` selecciona `FULL_REGENERATION` ante defectos estructurales o hallazgos `GLOBAL` no localizables. Para `TARGETED`, proyecta los hallazgos a `authorizedQuestionIds` y registra un solo ID por pregunta afectada.
 - `applyCorrection` exige exactamente un reemplazo completo por ID autorizado. Rechaza reemplazos faltantes, duplicados o ajenos y conserva el orden y las preguntas restantes.
 - `applyFallback`: produce reemplazos deduplicados con el texto de fallback determinista únicamente para los distractores reportados, rechazando referencias inválidas o dirigidas a la opción correcta.
@@ -58,7 +58,7 @@ El diseño toma como fuente `docs/arquitectura.md`, `docs/decisiones/README.md` 
 
 ### Informe compacto y calibración
 
-`EvaluatorPrompt-v4` emite `EvaluationReport-v2` con la semántica de los 17 criterios de `D11.5-v2`. Para seis preguntas y cuatro alternativas, el informe completo contiene 27 veredictos binarios en vez de 159 puntuaciones individuales. Solo envía hallazgos bloqueantes, con el criterio exacto. Las mejoras menores de estilo o dificultad se aceptan si la función pedagógica se cumple.
+`EvaluatorPrompt-v5` emite `EvaluationReport-v3` con la semántica de los 17 criterios de `D11.5-v2`. Declara `evaluatedQuestionIds`, `evaluatedDistractors` y `evaluatedGlobalCriteria` y devuelve únicamente hallazgos bloqueantes en `issues`. El Backend comprueba que cada elemento solicitado figure exactamente una vez y deriva los veredictos por ámbito. Para seis preguntas y cuatro alternativas, los 27 veredictos binarios existen en el informe interno. Dos hallazgos de feedback sobre un mismo distractor lo rechazan una sola vez y dejan vigente el veredicto de la pregunta.
 
 Los [casos de calibración](../apps/backend/experiments/fixtures/evaluator-calibration-references.json) incluyen Q5 de `dd1ce0a0` y un control sintético de revelación explícita. La ejecución histórica atribuyó a la pregunta una pista por mencionar los valores previos. El resultado esperado en la nueva política es que esa mención sea válida si el estudiante todavía debe interpretar qué conservó la variable. El control explicita la conclusión y sí espera un hallazgo de `QUESTION.indirectness`. Los veredictos esperados se verifican con mocks. Falta comprobar cómo los aplica Claude.
 

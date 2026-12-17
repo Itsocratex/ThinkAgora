@@ -9,7 +9,17 @@
       "field": "feedback",
       "value": "La respuesta correcta es la opción que dice que una variable asocia un nombre con un valor para poder consultarlo y actualizarlo.",
       "expected": { "scope": "FEEDBACK", "criterion": "indirectness", "action": "FALLBACK" },
-      "rationale": "El mensaje enuncia la solución después de elegir el distractor. La pregunta y sus alternativas siguen intactas."
+      "rationale": "El mensaje enuncia la solución después de elegir el distractor. La pregunta y sus alternativas siguen intactas.",
+      "simulatedRegressionFindings": [
+        {
+          "scope": "FEEDBACK",
+          "questionId": "q1",
+          "optionId": "B",
+          "criterion": "diagnosticPrudence",
+          "reason": "Segundo hallazgo de feedback observado en la ejecución 84be289d-870a-4197-9d43-96e7edb281cf.",
+          "correctionInstruction": "Plantear la confusión como hipótesis y guiar con una pregunta indirecta."
+        }
+      ]
     },
     {
       "id": "CAL-02",
